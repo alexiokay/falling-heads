@@ -37,10 +37,7 @@ fn get_biome_material(
             Color::srgb(0.4, 0.4, 0.4),
             block_textures.dirt.clone(), // Use dirt for plains
         ),
-        BiomeType::Mountains => (
-            Color::srgb(0.4, 0.4, 0.4),
-            block_textures.stone.clone(), // Use stone for mountains
-        ),
+        BiomeType::Mountains => (Color::srgb(0.4, 0.4, 0.4), block_textures.snow.clone()),
         BiomeType::Iceland => (
             Color::srgb(0.4, 0.4, 0.4),
             block_textures.packed_ice.clone(), // Use packed ice for iceland
@@ -62,6 +59,57 @@ fn get_biome_material(
 }
 
 const TILE_SIZE: f32 = 64.;
+const EDGE: i32 = 8;
+const SPAN: f32 = TILE_SIZE * EDGE as f32;
+const _: () = assert!(crate::components::chunk::CHUNK_SIZE % EDGE == 0);
+
+// Match the original 64 px texture, UV orientation and world origin. Every
+// panel fits inside exactly one generator chunk, including negative cells.
+fn wall_panel() -> Mesh {
+    use bevy::{
+        asset::RenderAssetUsages,
+        mesh::{Indices, PrimitiveTopology},
+    };
+    let mut positions = Vec::new();
+    let mut uv = Vec::new();
+    let mut indices = Vec::new();
+    for y in 0..EDGE {
+        for x in 0..EDGE {
+            let start = positions.len() as u32;
+            let x = (x as f32 - 0.5) * TILE_SIZE;
+            let y = (y as f32 - 0.5) * TILE_SIZE;
+            positions.extend([
+                [x, y, 0.],
+                [x + TILE_SIZE, y, 0.],
+                [x + TILE_SIZE, y + TILE_SIZE, 0.],
+                [x, y + TILE_SIZE, 0.],
+            ]);
+            uv.extend([[0., 1.], [1., 1.], [1., 0.], [0., 0.]]);
+            indices.extend([start, start + 1, start + 2, start, start + 2, start + 3]);
+        }
+    }
+    let normals = vec![[0., 0., 1.]; positions.len()];
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+    .with_inserted_indices(Indices::U32(indices))
+}
+
+fn footprint(camera: Vec3, aspect: f32, fov: f32) -> (IVec2, IVec2) {
+    // At a fixed FOV, a 4K capture sees the same wall as a 720p capture.
+    // Include the oblique angle, camera shake and one extra half-panel.
+    let half = (camera.z - super::actor_depth::BACKGROUND).abs() * (fov * 0.5).tan();
+    let extent = Vec2::new(aspect.clamp(0.1, 10.), 1.) * (half * 1.36) + Vec2::splat(SPAN * 0.5);
+    let radius = (extent / SPAN).ceil().as_ivec2().max(IVec2::ONE);
+    let center = ((camera.xy() + Vec2::splat(TILE_SIZE * 0.5)) / SPAN)
+        .floor()
+        .as_ivec2();
+    (center, radius * 2 + IVec2::ONE)
+}
 
 fn grid_origin(center: IVec2, size: IVec2) -> IVec2 {
     center - size / 2
@@ -69,10 +117,15 @@ fn grid_origin(center: IVec2, size: IVec2) -> IVec2 {
 
 /// Keep every resident tile fixed in world space. Moving the whole grid makes
 /// temporal renderers interpret stationary wallpaper as moving geometry.
-pub fn update_background(
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(crate) fn update_background(
     mut commands: Commands,
     hero_query: Query<&Transform, With<Hero>>,
-    camera_query: Query<&Transform, (With<Camera3d>, Without<Hero>, Without<Background>)>,
+    camera_query: Query<
+        (&Transform, &Projection),
+        (With<Camera3d>, Without<Hero>, Without<Background>),
+    >,
+    scenery: Option<Res<super::vistas::Scene>>,
     background_query: Query<(Entity, &Background)>,
     block_textures: Res<BlockTextures>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -81,23 +134,33 @@ pub fn update_background(
     windows: Query<&Window>,
     mut last_grid: Local<Option<(IVec2, IVec2)>>,
 ) {
+    if scenery.is_some_and(|s| s.illustrated) {
+        if last_grid.take().is_some() {
+            for (e, _) in &background_query {
+                commands.entity(e).despawn();
+            }
+        }
+        return;
+    }
     if hero_query.single().is_err() {
         return;
     }
-    let Ok(camera) = camera_query.single() else {
+    let Ok((camera, projection)) = camera_query.single() else {
         return;
     };
     let Some(window) = windows.iter().next() else {
         return;
     };
-    // Preserve the existing generous off-screen padding and visual scale.
-    let size = (Vec2::new(window.width(), window.height()) * 6. / TILE_SIZE)
-        .ceil()
-        .as_ivec2()
-        .max(IVec2::ONE);
-    let center = (camera.translation.truncate() / TILE_SIZE)
-        .round()
-        .as_ivec2();
+    let fov = if let Projection::Perspective(lens) = projection {
+        lens.fov
+    } else {
+        std::f32::consts::FRAC_PI_4
+    };
+    let (center, size) = footprint(
+        camera.translation,
+        window.width() / window.height().max(1.),
+        fov,
+    );
     if *last_grid == Some((center, size)) && !background_query.is_empty() {
         return;
     }
@@ -115,7 +178,7 @@ pub fn update_background(
     }
     let mesh = bg_cache
         .mesh
-        .get_or_insert_with(|| meshes.add(Rectangle::new(TILE_SIZE, TILE_SIZE)))
+        .get_or_insert_with(|| meshes.add(wall_panel()))
         .clone();
     for y in origin.y..end.y {
         for x in origin.x..end.x {
@@ -123,7 +186,7 @@ pub fn update_background(
             if resident.contains(&cell) {
                 continue;
             }
-            let position = cell.as_vec2() * TILE_SIZE;
+            let position = cell.as_vec2() * SPAN;
             let biome = determine_biome_at_position(position.x, position.y);
             let material =
                 get_biome_material(biome, &block_textures, &mut materials, &mut bg_cache);
@@ -182,7 +245,7 @@ mod tests {
         let (mut app, camera) = fixture();
         app.update();
         let before = snapshot(&mut app);
-        assert_eq!(before.len(), 81); // Odd grid dimensions must not lose a row/column.
+        assert_eq!(before.len(), 49); // Odd grid dimensions must not lose a row/column.
         // Change archetype order, as native-renderer attachment does in game.
         for (i, (entity, _)) in before.values().enumerate() {
             if i % 2 == 0 {
@@ -195,22 +258,46 @@ mod tests {
             .get_mut::<Transform>(camera)
             .unwrap()
             .translation
-            .x = 65.;
+            .x = 520.;
         app.update();
         let after = snapshot(&mut app);
-        assert_eq!(after.len(), 81);
+        assert_eq!(after.len(), 49);
         let mut retained = 0;
         for (cell, (entity, transform)) in &after {
-            assert_eq!(transform.translation.truncate(), cell.as_vec2() * TILE_SIZE);
+            assert_eq!(transform.translation.truncate(), cell.as_vec2() * SPAN);
             if let Some((old_entity, old_transform)) = before.get(cell) {
                 retained += 1;
                 assert_eq!(entity, old_entity);
                 assert_eq!(transform, old_transform);
             }
         }
-        assert_eq!(retained, 72); // Only the off-screen edge column was replaced.
+        assert_eq!(retained, 42); // Only the off-screen edge column was replaced.
         app.update();
         assert_eq!(snapshot(&mut app), after);
+    }
+
+    #[test]
+    fn merged_wall_fits_one_biome_and_does_not_scale_with_screen_pixels() {
+        assert_eq!(wall_panel().count_vertices(), 4 * 64);
+        for y in -160..160 {
+            let at = y as f32 * SPAN;
+            let first = determine_biome_at_position(0., at);
+            for row in 0..EDGE {
+                assert_eq!(
+                    first,
+                    determine_biome_at_position(0., at + row as f32 * TILE_SIZE)
+                );
+            }
+        }
+        let bounds = |w: f32, h: f32| {
+            footprint(
+                Vec3::new(0., 130000., 1500.),
+                w / h,
+                std::f32::consts::FRAC_PI_4,
+            )
+        };
+        assert_eq!(bounds(720., 1280.), bounds(2160., 3840.));
+        assert_eq!(bounds(720., 1280.).1, IVec2::new(5, 7));
     }
 
     #[test]
@@ -229,10 +316,10 @@ mod tests {
             .translation = Vec3::new(-3200., 6400., 1500.);
         app.update();
         let tiles = snapshot(&mut app);
-        assert_eq!(tiles.len(), 15 * 9);
-        let origin = grid_origin(IVec2::new(-50, 100), IVec2::new(15, 9));
-        for y in origin.y..origin.y + 9 {
-            for x in origin.x..origin.x + 15 {
+        assert_eq!(tiles.len(), 9 * 7);
+        let origin = grid_origin(IVec2::new(-7, 12), IVec2::new(9, 7));
+        for y in origin.y..origin.y + 7 {
+            for x in origin.x..origin.x + 9 {
                 assert!(tiles.contains_key(&IVec2::new(x, y)));
             }
         }

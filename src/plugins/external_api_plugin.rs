@@ -190,6 +190,37 @@ impl Plugin for ExternalApiPlugin {
     }
 }
 
+pub(crate) const MAX_QUEUED_POWERS: usize = 128;
+
+fn parse_power(action: &str) -> Option<PowerCommandType> {
+    use crate::systems::power_cooldowns::{POWERS, names};
+    let requested = action.trim().trim_start_matches('!').to_ascii_lowercase();
+    let id = match requested.as_str() {
+        "rocket" => "launcher",
+        "enderpearl" => "pearl",
+        "earthquake" => "quake",
+        "black_hole" | "hole" => "blackhole",
+        "ice_age" | "ice" => "iceage",
+        "bee" => "bees",
+        "jail" => "prison",
+        "laserburst" => "burst",
+        other => other,
+    };
+    POWERS.into_iter().find(|p| names(*p).0 == id)
+}
+
+#[test]
+fn settings_and_stream_panel_share_all_api_powers() {
+    use crate::systems::power_cooldowns::{POWERS, names};
+    for power in POWERS {
+        let action = format!("!{}", names(power).0.to_uppercase());
+        assert_eq!(parse_power(&action), Some(power));
+    }
+    assert_eq!(parse_power("rocket"), Some(PowerCommandType::Launcher));
+    assert_eq!(parse_power("ice_age"), Some(PowerCommandType::IceAge));
+    assert_eq!(parse_power("unknown"), None);
+}
+
 fn start_api_server() {
     // Initialize the global queue
     let queue = Arc::new(Mutex::new(VecDeque::new()));
@@ -237,42 +268,19 @@ fn start_api_server() {
         State(queue): State<Arc<Mutex<VecDeque<PowerCommand>>>>,
         Json(cmd): Json<CommandRequest>,
     ) -> impl IntoResponse {
-        let command_type = match cmd.action.to_uppercase().as_str() {
-            "WATERBUCKET" => Some(PowerCommandType::WaterBucket),
-            "LAVABUCKET" => Some(PowerCommandType::LavaBucket),
-            "TELEPORT" => Some(PowerCommandType::Teleport),
-            "LAUNCHER" | "ROCKET" => Some(PowerCommandType::Launcher),
-            "TNT" => Some(PowerCommandType::Tnt),
-            "FAST" => Some(PowerCommandType::Fast),
-            "SLOW" => Some(PowerCommandType::Slow),
-            "FUSS" => Some(PowerCommandType::Fuss),
-            "BOLT" => Some(PowerCommandType::Bolt),
-            "ARROW" => Some(PowerCommandType::Arrow),
-            "BURST" => Some(PowerCommandType::LaserBurst), // Renamed from LASERBURST to BURST
-            "LASER" => Some(PowerCommandType::Laser),
-            "GHAST" => Some(PowerCommandType::Ghast),
-            "BOX" => Some(PowerCommandType::Box),
-            "MAGNET" => Some(PowerCommandType::Magnet),
-            "VILLAGERS" => Some(PowerCommandType::Villagers),
-            "MIRROR" => Some(PowerCommandType::Mirror),
-            "DRAGON" => Some(PowerCommandType::Dragon),
-            "THUNDER" => Some(PowerCommandType::Thunder),
-            "LOOTBOX" => Some(PowerCommandType::Lootbox),
-            "STYLE" => Some(PowerCommandType::Style),
-            "FEATHER" => Some(PowerCommandType::Feather),
-            "ANVIL" => Some(PowerCommandType::Anvil),
-            "GOLEM" => Some(PowerCommandType::Golem),
-            "PEARL" | "ENDERPEARL" => Some(PowerCommandType::Pearl),
-            "QUAKE" | "EARTHQUAKE" => Some(PowerCommandType::Quake),
-            "SHRINK" => Some(PowerCommandType::Shrink),
-            "WIND" => Some(PowerCommandType::Wind),
-            "BLACKHOLE" | "BLACK_HOLE" | "HOLE" => Some(PowerCommandType::BlackHole),
-            "ICEAGE" | "ICE_AGE" | "ICE" => Some(PowerCommandType::IceAge),
-            "BEES" | "BEE" => Some(PowerCommandType::Bees),
-            "PRISON" | "JAIL" => Some(PowerCommandType::Prison),
-            _ => None,
-        };
-
+        let command_type = parse_power(&cmd.action);
+        if cmd.action.len() > 64
+            || cmd.username.chars().count() > 40
+            || cmd.username.chars().any(char::is_control)
+        {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(CommandResponse {
+                    success: false,
+                    message: "Invalid command or viewer name".into(),
+                }),
+            );
+        }
         if !crate::systems::game_modes::chat_powers_on() {
             return (
                 StatusCode::FORBIDDEN,
@@ -312,6 +320,15 @@ fn start_api_server() {
                 }
             }
             if let Ok(mut q) = queue.lock() {
+                if q.len() >= MAX_QUEUED_POWERS {
+                    return (
+                        StatusCode::TOO_MANY_REQUESTS,
+                        Json(CommandResponse {
+                            success: false,
+                            message: "Power queue is full".into(),
+                        }),
+                    );
+                }
                 q.push_back(power_cmd);
                 (
                     StatusCode::OK,
@@ -338,8 +355,13 @@ fn start_api_server() {
                 Json(CommandResponse {
                     success: false,
                     message: format!(
-                        "Unknown command: {}. Available: TNT, FAST, SLOW, LASER, BURST, ARROW, BOLT, GHAST, BOX, MAGNET, FUSS, VILLAGERS, MIRROR, DRAGON, THUNDER, LOOTBOX, STYLE, FEATHER, ANVIL, GOLEM, PEARL, QUAKE, SHRINK, WIND, BLACKHOLE, ICEAGE, BEES, GROW",
-                        cmd.action
+                        "Unknown command {}. Available powers include {}.",
+                        cmd.action,
+                        crate::systems::power_cooldowns::POWERS
+                            .into_iter()
+                            .map(|p| crate::systems::power_cooldowns::names(p).0)
+                            .collect::<Vec<_>>()
+                            .join(", ")
                     ),
                 }),
             )
@@ -442,18 +464,24 @@ fn process_commands(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut power_events: MessageWriter<PowerActivated>,
     mut damage_events: MessageWriter<crate::events::damage_events::EntityDamaged>,
-    mut destroyed: MessageWriter<crate::events::block_events::BlockDestroyed>,
     (cooldowns, mut ready_at, mut notice, time): Cooldowns,
 ) {
     let Some(queue) = COMMAND_QUEUE.get() else {
         return;
     };
 
-    let Ok(mut q) = queue.lock() else {
-        return;
+    // Never hold the HTTP queue lock while spawning entities or playing effects.
+    let pending = {
+        let Ok(mut q) = queue.lock() else {
+            return;
+        };
+        if q.is_empty() {
+            return;
+        }
+        let count = q.len().min(8);
+        q.drain(..count).collect::<Vec<_>>()
     };
-
-    while let Some(command) = q.pop_front() {
+    for command in pending {
         // Per-power cooldowns from Settings > Cooldowns (0 = none).
         if let Err(left) = ready_at.try_use(&cooldowns, command.command_type, time.elapsed_secs()) {
             notice.text = format!(
@@ -601,15 +629,8 @@ fn process_commands(
                 }
             }
             PowerCommandType::Magnet => {
-                if let Ok((hero_entity, hero_transform)) = hero_query.single() {
-                    spawn_magnet_field(
-                        &mut commands,
-                        hero_entity,
-                        hero_transform.translation,
-                        &mut meshes,
-                        &mut materials,
-                        &asset_server,
-                    );
+                if let Ok((hero_entity, _)) = hero_query.single() {
+                    spawn_magnet_field(&mut commands, hero_entity);
                     info!("🧲 MAGNET field activated by {}!", command.username);
                 }
             }
@@ -638,7 +659,6 @@ fn process_commands(
                         &mut materials,
                         &asset_server,
                         &mut damage_events,
-                        &mut destroyed,
                     );
                     info!("⚡ THUNDER strikes spawned by {}!", command.username);
                 }
@@ -696,11 +716,24 @@ fn process_commands(
                     );
                 }
             }
-            _ => {
-                info!(
-                    "⚡ Power {:?} activated by {} (not yet implemented)",
-                    command.command_type, command.username
-                );
+            PowerCommandType::Box => {
+                if let Ok((_, at)) = hero_query.single() {
+                    use crate::components::block::BlockType;
+                    for (n, kind) in [
+                        BlockType::Coal,
+                        BlockType::Iron,
+                        BlockType::Gold,
+                        BlockType::Redstone,
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        commands.write_message(crate::events::block_events::BonusDrop {
+                            block_type: kind,
+                            position: at.translation + Vec3::new(n as f32 * 32. - 48., 76., 0.),
+                        });
+                    }
+                }
             }
         }
     }
@@ -780,7 +813,6 @@ fn spawn_thunder_strikes(
     materials: &mut ResMut<Assets<StandardMaterial>>,
     asset_server: &Res<AssetServer>,
     damage_events: &mut MessageWriter<crate::events::damage_events::EntityDamaged>,
-    destroyed: &mut MessageWriter<crate::events::block_events::BlockDestroyed>,
 ) {
     use crate::components::bundles::SpriteBundle3d;
     use crate::utils::constants::BLOCK_SIZE;
@@ -871,7 +903,6 @@ fn spawn_thunder_strikes(
                     if dist <= EXPLOSION_RADIUS {
                         crate::plugins::gameplay_plugin::break_block(
                             commands,
-                            destroyed,
                             &mut broken,
                             entity,
                             *kind,

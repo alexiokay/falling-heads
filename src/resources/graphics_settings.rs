@@ -28,6 +28,13 @@ pub struct GraphicsSettings {
     pub weather_particles: bool,
     pub distortion: bool,
     pub liquid_animation: bool,
+    pub ascii_mode: bool,
+    pub ascii_density: u8,
+    pub neural_rendering: bool,
+    pub neural_intensity: u8,
+    pub neural_tone: u8,
+    pub neural_structure: u8,
+    pub neural_style: u8,
 }
 impl Default for GraphicsSettings {
     fn default() -> Self {
@@ -49,6 +56,13 @@ impl Default for GraphicsSettings {
             weather_particles: true,
             distortion: true,
             liquid_animation: true,
+            ascii_mode: false,
+            ascii_density: 1,
+            neural_rendering: false,
+            neural_intensity: 50,
+            neural_tone: 25,
+            neural_structure: 50,
+            neural_style: 0,
         }
     }
 }
@@ -76,6 +90,11 @@ impl GraphicsSettings {
         let mut settings: Self = serde_json::from_value(value.clone()).ok()?;
         // One supported SR model; retain the saved resolution preference.
         settings.dlss_model_45 = true;
+        settings.ascii_density = settings.ascii_density.min(2);
+        settings.neural_intensity = settings.neural_intensity.min(100);
+        settings.neural_tone = settings.neural_tone.min(100);
+        settings.neural_structure = settings.neural_structure.min(100);
+        settings.neural_style = settings.neural_style.min(2);
         Some(settings)
     }
     pub fn quality_step(&self) -> u8 {
@@ -107,7 +126,18 @@ impl GraphicsSettings {
         !self.lighting && Self::needs_lighting(n)
     }
     pub fn label(&self, n: usize) -> String {
+        let percent = match n {
+            NEURAL_INTENSITY => Some(self.neural_intensity),
+            NEURAL_TONE => Some(self.neural_tone),
+            NEURAL_STRUCTURE => Some(self.neural_structure),
+            _ => None,
+        };
+        if let Some(level) = percent {
+            return format!("{}: {}%", LABELS[n], level);
+        }
         let value = match n {
+            NEURAL_STYLE => ["A", "B", "C"][self.neural_style.min(2) as usize],
+            ASCII_DENSITY => ["Coarse", "Medium", "Fine"][self.ascii_density.min(2) as usize],
             14 => {
                 if self.dlss_45_performance {
                     "Performance"
@@ -154,11 +184,36 @@ impl GraphicsSettings {
             13 => self.frame_generation,
             14 => self.dlss_45_performance,
             15 => self.dlss_model_45,
+            NEURAL_MODE => self.neural_rendering,
+            ASCII_MODE => self.ascii_mode,
             _ => panic!("Invalid graphics setting"),
         }
     }
     pub fn toggle(&mut self, n: usize) {
+        if n == ASCII_DENSITY {
+            self.ascii_density = (self.ascii_density + 1) % 3;
+            return;
+        }
+        let percent = match n {
+            NEURAL_INTENSITY => Some(&mut self.neural_intensity),
+            NEURAL_TONE => Some(&mut self.neural_tone),
+            NEURAL_STRUCTURE => Some(&mut self.neural_structure),
+            _ => None,
+        };
+        if let Some(level) = percent {
+            *level = if *level >= 100 {
+                0
+            } else {
+                level.saturating_add(25).min(100)
+            };
+            return;
+        }
+        if n == NEURAL_STYLE {
+            self.neural_style = (self.neural_style + 1) % 3;
+            return;
+        }
         let p = match n {
+            NEURAL_MODE => &mut self.neural_rendering,
             0 => &mut self.lighting,
             1 => &mut self.shadows,
             2 => &mut self.ambient_occlusion,
@@ -175,12 +230,20 @@ impl GraphicsSettings {
             13 => &mut self.frame_generation,
             14 => &mut self.dlss_45_performance,
             15 => &mut self.dlss_model_45,
+            ASCII_MODE => &mut self.ascii_mode,
             _ => panic!("Invalid graphics setting"),
         };
         *p = !*p;
     }
 }
-pub const LABELS: [&str; 16] = [
+pub const ASCII_MODE: usize = 16;
+pub const ASCII_DENSITY: usize = 17;
+pub const NEURAL_MODE: usize = 18;
+pub const NEURAL_INTENSITY: usize = 19;
+pub const NEURAL_TONE: usize = 20;
+pub const NEURAL_STRUCTURE: usize = 21;
+pub const NEURAL_STYLE: usize = 22;
+pub const LABELS: [&str; 23] = [
     "Lighting",
     "Shadows",
     "Ambient occlusion",
@@ -197,11 +260,51 @@ pub const LABELS: [&str; 16] = [
     "NVIDIA frame generation (2x)",
     "DLSS resolution (RT off)",
     "DLSS SR model (RT off)",
+    "ASCII mode",
+    "ASCII glyph density",
+    "DLSS 5 Neural Rendering",
+    "Neural intensity",
+    "Local tone",
+    "Local structure",
+    "Neural style",
 ];
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn neural_appearance_survives_reload_and_old_saves_keep_the_effect_off() {
+        let mut settings = GraphicsSettings::from_json(r#"{"ascii_mode":true}"#).unwrap();
+        assert!(!settings.neural_rendering);
+        for id in [
+            NEURAL_MODE,
+            NEURAL_INTENSITY,
+            NEURAL_TONE,
+            NEURAL_STRUCTURE,
+            NEURAL_STYLE,
+        ] {
+            settings.toggle(id);
+        }
+        let saved =
+            GraphicsSettings::from_json(&serde_json::to_string(&settings).unwrap()).unwrap();
+        assert!(saved.neural_rendering && saved.ascii_mode);
+        assert_eq!(
+            (
+                saved.neural_intensity,
+                saved.neural_tone,
+                saved.neural_structure,
+                saved.neural_style
+            ),
+            (75, 50, 75, 1)
+        );
+        let out_of_range =
+            GraphicsSettings::from_json(r#"{"neural_style":255,"neural_intensity":201}"#).unwrap();
+        assert_eq!(
+            (out_of_range.neural_style, out_of_range.neural_intensity),
+            (2, 100)
+        );
+    }
+
     #[test]
     fn options_that_need_lighting_say_so_only_while_it_is_off() {
         let mut s = GraphicsSettings::default();
@@ -243,7 +346,9 @@ mod tests {
         })
         .unwrap();
         old.as_object_mut().unwrap().remove("shadows");
+        old.as_object_mut().unwrap().remove("ascii_mode");
         let restored = GraphicsSettings::from_json(&old.to_string()).unwrap();
+        assert!(!restored.ascii_mode);
         assert!(!restored.bloom, "saved choice kept");
         assert!(restored.shadows, "missing field uses its default");
     }
@@ -266,15 +371,16 @@ mod tests {
         let mut s = GraphicsSettings::default();
         s.ray_tracing = true;
         s.frame_generation = true;
+        s.ascii_mode = true;
         s.dlss_45_performance = true;
         s.dlss_model_45 = true;
-        for i in 0..LABELS.len() {
+        for i in 0..=ASCII_MODE {
             s.toggle(i);
             assert!(!s.value(i));
         }
         let json = serde_json::to_string(&s).unwrap();
         let restored: GraphicsSettings = serde_json::from_str(&json).unwrap();
-        for i in 0..LABELS.len() {
+        for i in 0..=ASCII_MODE {
             assert!(!restored.value(i));
         }
         s.toggle(0);

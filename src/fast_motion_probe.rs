@@ -22,7 +22,8 @@ pub fn run(w: &mut World) {
         }
         let mut g = w.resource_mut::<GraphicsSettings>();
         g.dlss = std::env::var("FAST_DLSS").map_or(true, |v| v != "0");
-        g.frame_generation = true;
+        g.frame_generation = std::env::var("FAST_FG").map_or(true, |v| v != "0");
+        g.ray_tracing = false;
         g.anti_aliasing = false;
         w.insert_resource(Probe {
             started: now,
@@ -56,7 +57,7 @@ pub fn run(w: &mut World) {
             .next()
             .map(|t| t.translation());
         let camera = w
-            .query::<(&Camera, &GlobalTransform)>()
+            .query_filtered::<(&Camera, &GlobalTransform), With<Camera3d>>()
             .iter(w)
             .find(|(c, _)| c.is_active)
             .map(|(c, t)| (c.clone(), *t));
@@ -71,6 +72,14 @@ pub fn run(w: &mut World) {
         w.resource_mut::<Probe>().shots += 1;
     }
     if shots >= 6 && t > 6.0 {
+        let gpu = w.resource::<crate::systems::native_gpu::NativeStatus>();
+        let graphics = w.resource::<GraphicsSettings>();
+        assert_eq!(gpu.mode == 1, graphics.dlss && gpu.sr);
+        eprintln!(
+            "[FAST] SR active={} FG requested={}",
+            gpu.mode == 1,
+            graphics.frame_generation
+        );
         let hero = w
             .query_filtered::<&Transform, With<Hero>>()
             .iter(w)

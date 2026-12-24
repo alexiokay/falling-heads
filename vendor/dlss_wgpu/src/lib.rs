@@ -68,6 +68,8 @@ pub mod ray_reconstruction;
 /// DLSS Super Resolution.
 #[cfg(not(feature = "mock"))]
 pub mod super_resolution;
+#[cfg(not(feature = "mock"))]
+pub mod neural_rendering;
 
 #[cfg(not(feature = "mock"))]
 pub use initialization::{

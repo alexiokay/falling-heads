@@ -3,12 +3,14 @@
 use super::*;
 use crate::components::collision_layers::GameLayer;
 mod bubbles;
+#[cfg(feature = "probes")]
 mod contraption_probe;
 #[cfg(test)]
 mod contraption_tests;
 mod contraptions;
 mod music;
 mod pads;
+#[cfg(feature = "probes")]
 pub(super) mod probe;
 mod traps;
 pub(crate) use music::Stunned;

@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 
 /// Experience component attached to the hero
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Experience {
     pub current_xp: u32,
     pub level: u32,
@@ -22,23 +22,21 @@ impl Experience {
     /// Calculate XP required to reach a specific level
     /// Uses exponential scaling: level^2 * 50
     pub fn calculate_xp_for_level(level: u32) -> u32 {
-        level * level * 50
+        level.saturating_mul(level).saturating_mul(50)
     }
 
     /// Add XP and check for level up
     /// Returns true if leveled up
     pub fn add_xp(&mut self, amount: u32) -> bool {
-        self.current_xp += amount;
-
-        // Check for level up
-        if self.current_xp >= self.xp_to_next_level {
-            self.level += 1;
-            self.current_xp -= self.xp_to_next_level;
-            self.xp_to_next_level = Self::calculate_xp_for_level(self.level + 1);
-            true
-        } else {
-            false
+        let before = self.level;
+        let mut available = u64::from(self.current_xp) + u64::from(amount);
+        while available >= u64::from(self.xp_to_next_level) {
+            available -= u64::from(self.xp_to_next_level);
+            self.level = self.level.saturating_add(1);
+            self.xp_to_next_level = Self::calculate_xp_for_level(self.level.saturating_add(1));
         }
+        self.current_xp = available as u32;
+        self.level > before
     }
 
     /// Get progress towards next level (0.0 to 1.0)

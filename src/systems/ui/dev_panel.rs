@@ -51,7 +51,7 @@ fn setup_dev_panel(mut commands: Commands, settings: Res<GameSettings>) {
                 },
                 position_type: PositionType::Absolute,
                 right: Val::Px(10.0),
-                top: Val::Px(48.0), // Below the FPS counter
+                top: Val::Px(96.0), // Below the region and task strip
                 width: Val::Px(300.0),
                 max_height: Val::Percent(96.0),
                 padding: UiRect::all(Val::Px(8.0)),

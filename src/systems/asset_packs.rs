@@ -30,6 +30,7 @@ use std::sync::{Arc, RwLock};
 
 /// The pack that ships with the public code; every other pack falls back to it.
 pub const FREE_PACK: &str = "free";
+pub(crate) const FIELD_NOTES: &str = "field-notes";
 const PACK_CHOICE_FILE: &str = "asset-pack.json";
 const PACKS_DIR: &str = "assets/packs";
 /// Asset folders that packs provide; anything else (shaders, configs) is shared.
@@ -45,6 +46,10 @@ pub struct PackManifest {
     pub license: String,
     pub extends: Option<String>,
     pub credits: Vec<String>,
+    /// Original glyph sheets shipped by this pack, keyed by their game texture path.
+    pub glyph_textures: HashSet<String>,
+    /// Four authored faces stacked vertically in editions/<texture path>.
+    pub glyph_editions: HashSet<String>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -64,6 +69,10 @@ pub struct AssetPacks {
 }
 
 impl AssetPacks {
+    pub(crate) fn uses_cemetery(&self) -> bool {
+        self.chain.iter().any(|id| id == cemetery::PACK)
+    }
+
     fn name(&self, id: &str) -> String {
         self.installed
             .iter()
@@ -109,11 +118,12 @@ fn installed_packs(packs_dir: &Path) -> Vec<PackManifest> {
     packs
 }
 
-/// Without a saved pick, a theme someone installed wins over the free pack.
+/// A new install opens the original artwork. A saved pick always takes priority.
 fn default_pack(installed: &[PackManifest]) -> String {
     installed
         .iter()
-        .find(|p| p.id != FREE_PACK)
+        .find(|p| p.id == FIELD_NOTES)
+        .or_else(|| installed.iter().find(|p| p.id != FREE_PACK))
         .map_or_else(|| FREE_PACK.to_string(), |p| p.id.clone())
 }
 
@@ -282,6 +292,15 @@ struct Derived {
 pub struct DerivedImages(Vec<Derived>);
 
 impl DerivedImages {
+    pub(super) fn include_glyph_atlases(&self, native: &mut HashSet<AssetId<Image>>) {
+        for entry in &self.0 {
+            if !entry.sources.is_empty() && entry.sources.iter().all(|im| native.contains(&im.id()))
+            {
+                native.insert(entry.target.id());
+            }
+        }
+    }
+
     pub fn add(
         &mut self,
         target: Handle<Image>,
@@ -303,13 +322,38 @@ pub struct PackButton(pub String);
 #[derive(Component)]
 struct ThemeList;
 
+mod cemetery;
+#[cfg(feature = "probes")]
+pub(crate) use cemetery::probe_regions;
+#[cfg(feature = "probes")]
+pub(crate) fn verify_pack_scenery(w: &mut World) {
+    let count = w.query::<&cemetery::Plate>().iter(w).count();
+    let expected = if w.resource::<AssetPacks>().uses_cemetery() {
+        2
+    } else {
+        0
+    };
+    assert_eq!(count, expected, "visible sky belongs to the wrong theme");
+}
+
+#[cfg(feature = "probes")]
+pub(crate) fn install_cemetery_probe(app: &mut App) {
+    app.add_systems(Last, cemetery::verify);
+}
 pub struct AssetPacksPlugin;
 
 impl Plugin for AssetPacksPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<SwitchPack>()
             .init_resource::<DerivedImages>()
+            .init_resource::<cemetery::Scenery>()
             .add_systems(Startup, log_active_pack)
+            .add_systems(
+                PostUpdate,
+                (cemetery::draw, cemetery::dress_ledges)
+                    .chain()
+                    .before(TransformSystems::Propagate),
+            )
             .add_systems(Update, (apply_pack_switch, rebuild_derived_images).chain())
             .add_systems(
                 Update,
@@ -566,6 +610,21 @@ mod tests {
             pack("free", None),
         ];
         assert_eq!(resolve(Some("a".into()), &cyclic).1, ["a", "b", "free"]);
+    }
+
+    #[test]
+    fn new_install_starts_in_field_notes_and_existing_picks_survive() {
+        let installed = vec![
+            pack("custom", None),
+            pack("free", None),
+            pack("field-notes", Some("free")),
+        ];
+        assert_eq!(resolve(None, &installed).1, ["field-notes", "free"]);
+        assert_eq!(
+            resolve(Some("custom".into()), &installed).1,
+            ["custom", "free"]
+        );
+        assert_eq!(resolve(Some("free".into()), &installed).1, ["free"]);
     }
 
     #[test]

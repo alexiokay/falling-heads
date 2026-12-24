@@ -1,25 +1,29 @@
 # Falling Heads - Falling Block Breaker
 
-A 3D isometric infinite falling game built with Bevy 0.20.0 where Minecraft-style heads descend through an endless procedurally generated world of destructible blocks.
+Guide a bouncing crew through a destructible world in Bevy 0.20.0. The expedition spans eight regions with an atlas, a workshop and two timed lantern courses.
+
+**Field Notes** • [14 in-game screenshots](docs/field-notes/index.html) • [Polski przewodnik po grze](docs/FIELD_NOTES_PL.md) • [Karta wyprawy i lista mocy](docs/field-notes/karta.html)
+
+On the installed Windows build, choose **Falling Heads - Field Notes** for the illustrated pack and panoramas. **Falling Heads - Play** keeps your previous graphics and theme. Both use the same expedition save. The terrain is fresh on each run.
 
 ## 🎮 Game Overview
 
-Control a falling hero as it bounces through an infinite chunk-based world with multiple biomes. Break blocks by colliding with them, collect resources, and use powerful abilities triggered by external HTTP API!
+Steer into ore, dive to break a floor, help wounded villagers and earn seals for your gear. Invite a companion in camp. Try the powers in the HUD or connect a local stream controller via HTTP.
 
 ### ✨ Features
 - **🌍 Infinite procedural world** with chunk-based generation (16x16 blocks)
-- **🏔️ 7 Biomes** - Plains, Forest, Desert, Mountains, Underground, Nether, End
+- **🏔️ 8 Biomes** - Plains, Forest, Desert, Mountains, Underground, Nether, End, Iceland
 - **🕳️ Biome-specific cave systems** with unique generation patterns
 - **📦 35+ Block types** - Terrain, Ores, Decorative blocks with multi-texture support
 - **👾 Enemy system** - 4 enemy types (Zombies, Skeletons, Pigmen, Endermen) with AI
-- **❤️ Health & Combat** - 3 hearts max, visual health bars, damage cooldown
+- **Crew health** - Hearts, damage cooldowns and optional healing from the shared pantry
 - **🎨 Dynamic backgrounds** - Biome-based backgrounds that change with depth
-- **⚡ 10 Power commands** via HTTP API (TNT, FAST, SLOW, ARROW, LASER, etc.)
-- **💎 Resource collection** (Coal, Iron, Gold, Diamond, Emerald, Redstone)
-- **🎯 Physics-based** AABB collision with bouncing
+- **34 powers** under H, sharing the command list and cooldowns with the local API
+- **💎 Resource collection** (Coal, Iron, Gold, Diamond, Emerald, Redstone, Netherite, wood, fibre and fruit)
+- **Directional dive** with a single impact on the first solid floor
 - **🧑‍🤝‍🧑 Villager NPCs** with AI and collision
 - **🎨 3D isometric rendering** with unified coordinate space
-- **📊 Block damage system** - 5 hits to break, visual feedback
+- **📊 Block damage system** - Material-dependent damage with hit feedback
 
 ## 🚀 Getting Started
 
@@ -29,10 +33,22 @@ Control a falling hero as it bounces through an infinite chunk-based world with 
 
 See [the upgrade and validation checklist](FALLING_HEADS_UPGRADE_2026-10-23.md) for current fixes, validation limits and gameplay proposals.
 
-### Building
-```bash
-cargo build --release
+### Building the Windows player
+
+```powershell
+.\tools\Build-FallingHeadsPlayer.ps1 -Jobs 1
+.\tools\Test-FallingHeadsPlayer.ps1
 ```
+
+These commands use the pinned toolchain and local SDK cache, compile the player with `--release --no-default-features` and check the rendered game once in an isolated profile. On this computer the player build uses one job, optimization level 3, 32 codegen units, limited debug information and no cross-crate LTO. Pass `-ThinLto` to use the original release profile on a host with sufficient memory. The separate developer build includes the optional probes that drive `Test-FieldBook.ps1`. See the [build and verification notes](docs/FIELD_NOTES_PL.md) for both workflows.
+
+Use [Check PC load](tools/Check-PC-load.cmd) from Windows Explorer to take one local sample of CPU use and memory. It lists game, build and Fresh & Tidy processes it can recognize. The general categories also include unrelated programs. The shortcut includes the page file, busiest disk and NVIDIA graphics use when the corresponding counters are available. These are whole-computer readings. For a machine-readable snapshot use `.\tools\Show-ProjectLoad.ps1 -Devices -Json`. The sample leaves system settings and apps alone. To see the current memory totals before a build, run `.\tools\Show-ProjectLoad.ps1 -MemoryOnly`. [Microsoft explains the system commit limit](https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/introduction-to-the-page-file).
+
+When Windows runs short of commit space, use `.\tools\Build-FallingHeadsPlayer.ps1 -LowMemory`. This compiles the final crate with 128 codegen units at optimization level 3 and omits its debug information. Run the same player test. When publishing this variant, include `-OmitSymbols` to avoid bundling an older PDB. Use a regular build with symbols to diagnose native crashes.
+
+Local publication is a separate step. After reviewing the output, `.\tools\Publish-FallingHeads.ps1 -Executable target/release/falling-heads.exe` installs a new version under `builds` and updates the desktop shortcuts. Installed assets can include private packs. Check redistribution rights before sharing files.
+
+Use `.\tools\Test-FallingHeadsInstall.ps1` for a full local check of the installed binary, ten native libraries, both desktop shortcuts and the asset inventory. Use `-CompareSource` to compare each installed asset with the current project as well. This works with the initial Field Notes installation that predates the inventory. `tools/FallingHeadsAssets.ps1` stages playable files, attribution and licenses. It skips source control, editor debris, conversion scripts, the art prompt and unused MP3 masters in the free pack. Only the new package is filtered. Original recordings and packs stay in place.
 
 The Windows build compiles NVIDIA Streamline/DLSS glue and needs three SDK paths.
 `.cargo/config.toml` points them at `../../south-balcony-twin/vendor/` (this
@@ -45,6 +61,8 @@ already set, so on another machine set them yourself before building:
 | `DLSS_SDK` | the NVIDIA DLSS SDK (used by `vendor/dlss_wgpu`) |
 | `LIBCLANG_PATH` | the folder holding `libclang.dll` (for bindgen) |
 
+The staging script verifies NVIDIA's RTX Remix NGX package 2, installs its Vulkan headers in the local build cache, and places the x64 Neural Rendering 310.9.16 runtime beside the executable. The regular Windows build scripts stage it automatically. Settings → Graphics exposes the DLSS 5 appearance controls when NGX reports support. Run `falling-heads.exe --nr-smoke-test` on a supported adapter to exercise evaluation, appearance changes, resizing, and disabling.
+
 Five crates are patched from `vendor/` (`bevy_pbr`, `bevy_solari`,
 `bevy_anti_alias`, `wgpu-hal`, `dlss_wgpu`; see `[patch.crates-io]` in
 `Cargo.toml`). Every Bevy or wgpu upgrade needs those patches ported again.
@@ -53,9 +71,12 @@ Settings are saved per user in `%APPDATA%\FallingHeads\` (`game-settings.json`,
 `graphics-settings.json`). Test, probe and benchmark launches never overwrite them.
 
 ### Running
-```bash
-cargo run --release
+
+```powershell
+.\tools\Launch-FallingHeads.ps1 -FieldNotes
 ```
+
+Omit `-FieldNotes` to use the original graphics profile. Add `-ResolveOnly` to inspect the installed binary without starting the game.
 
 ## 🎯 External API
 
@@ -153,9 +174,14 @@ curl -X POST http://localhost:3029/command -H "Content-Type: application/json" \
 - `ICEAGE` ✅ - Snow and slippery floors for 15 seconds
 - `BEES` ✅ - Swarm chases a random head; a big bounce shakes it off
 - `PRISON` ✅ - Locks the hero in a spinning zero-gravity space prison (see Space prison)
-- `GHAST` 🚧 - Spawn shooting Ghast enemy (coming soon)
-- `BOX` 🚧 - Spawn loot box (coming soon)
-- `MAGNET` 🚧 - Attract all resources (coming soon)
+- `GHAST` - Summon a Ghast
+- `BOX`, `RANDOMBOX`, `LOOTBOX` - Drop rewards, a bouncing mystery box or a loot roll
+- `MAGNET` - Activate a temporary magnet field
+- `WATERBUCKET`, `LAVABUCKET`, `TELEPORT`, `LAUNCHER` - Fluids and movement
+- `VILLAGERS`, `MIRROR`, `DRAGON`, `THUNDER` - Crew, barrier and encounters
+- `GROW`, `BURST`, `STYLE` - Change size, trigger a laser burst or switch bounce style
+
+The service accepts an optional leading `!` and ignores letter case. The live queue holds up to 128 items and processes at most eight per frame. `src/systems/power_cooldowns.rs` contains the shared list.
 
 ## 📁 Project Structure
 
@@ -173,6 +199,8 @@ falling-heads/
 │   └── states.rs       # Game states
 ├── assets/
 │   ├── packs/free/     # Free theme pack: textures, sounds, models (public)
+│   ├── packs/field-notes/  # Pixel crew, faces and terrain
+│   ├── almanac/        # UI, backdrops, audio and companions
 │   ├── packs/<name>/   # Other theme packs (installed locally, not in git)
 │   ├── shaders/        # Shared by every pack
 │   └── configs/        # Shared by every pack
@@ -197,7 +225,7 @@ pack, so a pack only needs the files it changes. Pick the pack under **Settings 
 (textures, sounds and models reload) and is remembered, or set `FALLING_HEADS_PACK=<name>` for one run.
 New pack folders are found when the game starts.
 
-This repository ships only the **free pack**. Most of its art is from Kenney's CC0 packs
+The **Field Notes** theme extends **free**. It provides original sprites and portraits generated from `tools/field-notes`. A saved pack selection takes precedence over the new default. Most artwork in the free pack is from Kenney's CC0 packs
 (`tools/Apply-Kenney.ps1` with the table `tools/kenney-map.csv`; unzip the packs into
 `target/kenney/<pack>/files/` first). The rest are stand-ins from `tools/Make-FreePack.ps1`, which
 never overwrites files already in the pack, so replace them with your own or CC0 art one at a time.
@@ -215,7 +243,14 @@ See [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) for detailed development ro
 ## 🎨 Controls
 
 - **A/D or ←/→** - Move horizontally
-- **ESC** - Pause/Menu
+- **Shift** - Dive onto the next solid floor
+- **C** - Cycle bounce style
+- **W / S** - Swim, Space also swims upward
+- **E / J** - Use a nearby portal or open the atlas
+- **B / K / L** - Workshop, travel friends or lantern courses
+- **H** - Toggle the stream powers panel
+- **F2 / F5** - Compact HUD or save the expedition
+- **Esc** - Pause and open Camp, resume or reach the Guide tab
 
 ## 📝 License
 

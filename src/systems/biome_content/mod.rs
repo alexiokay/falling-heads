@@ -5,11 +5,13 @@ mod art;
 pub(crate) mod catalog;
 mod enemies;
 mod interactions;
+#[cfg(feature = "probes")]
 pub(crate) mod probe;
 mod projectiles;
 pub(crate) mod terrain;
 #[cfg(test)]
 mod tests;
+pub(crate) use art::Art as BiomeArtwork;
 pub(crate) use catalog::Tile;
 pub(crate) use enemies::{BiomeFoe, spawn as spawn_specialist};
 

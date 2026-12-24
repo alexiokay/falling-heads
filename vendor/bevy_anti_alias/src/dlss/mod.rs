@@ -383,7 +383,7 @@ enum DlssPerfQualityModeRemoteReflect {
 }
 
 #[derive(Resource)]
-struct DlssSdk(Arc<Mutex<dlss_wgpu::DlssSdk>>);
+pub struct DlssSdk(pub Arc<Mutex<dlss_wgpu::DlssSdk>>);
 
 /// Application-specific ID for DLSS.
 ///

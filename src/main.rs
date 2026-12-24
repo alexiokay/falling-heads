@@ -80,7 +80,6 @@ use systems::ui::commands_panel::CommandsPanelPlugin;
 use systems::ui::dev_panel::DevPanelPlugin;
 use systems::ui::heart_ui::HeartUIPlugin;
 use systems::ui::username_label::UsernameLabelPlugin;
-use systems::ui::xp_bar::XpBarUIPlugin;
 
 // Progression systems
 use systems::progression::experience::ExperiencePlugin;
@@ -159,6 +158,7 @@ fn main() {
             || arg == "--ui-smoke-test"
             || arg == "--gpu-smoke-test"
             || arg == "--fg-smoke-test"
+            || arg == "--nr-smoke-test"
             || arg == "--visual-smoke-test"
     });
 
@@ -254,7 +254,6 @@ fn main() {
         systems::target_index::TargetIndexPlugin,
         HeartUIPlugin,
         UsernameLabelPlugin,
-        XpBarUIPlugin,
         DamageVisualPlugin,
         systems::actor_depth::ActorDepthPlugin,
         BlockDamageOverlayPlugin,
@@ -279,6 +278,8 @@ fn main() {
     ))
     .init_resource::<MaterialCache>()
     .add_plugins(systems::forest_trees::ForestTreesPlugin)
+    .add_plugins(systems::progression::expedition::ExpeditionPlugin)
+    .add_plugins(systems::low_water_ferry::FerryPlugin)
     .init_resource::<PerformanceTracker>()
     .init_resource::<WorldConfig>()
     .init_resource::<resources::world_seed::WorldSeed>()
@@ -292,10 +293,18 @@ fn main() {
     .add_systems(Update, apply_fps_limit);
 
     systems::native_gpu::install(&mut app);
+    systems::neural_rendering::install(&mut app);
     #[cfg(target_os = "windows")]
     systems::frame_generation::install(&mut app);
 
-    if std::env::args().any(|arg| arg == "--fg-smoke-test") {
+    if smoke_test && std::env::args().any(|arg| arg == "--ascii-mode") {
+        app.world_mut()
+            .resource_mut::<resources::graphics_settings::GraphicsSettings>()
+            .ascii_mode = true;
+    }
+    if std::env::args().any(|arg| arg == "--nr-smoke-test") {
+        app.add_systems(Update, systems::neural_rendering::smoke);
+    } else if std::env::args().any(|arg| arg == "--fg-smoke-test") {
     } else if std::env::args().any(|arg| arg == "--gpu-smoke-test") {
         app.add_plugins(systems::native_gpu::GpuSmokePlugin);
     } else if cfg!(feature = "probes") && std::env::args().any(|arg| arg == "--ui-smoke-test") {

@@ -291,6 +291,7 @@ fn status_text(
     status: Res<NativeStatus>,
     settings: Res<GraphicsSettings>,
     mut labels: Query<&mut Text, With<StatusLabel>>,
+    neural: Option<Res<super::neural_rendering::NeuralStatus>>,
     #[cfg(target_os = "windows")] fg: Option<Res<super::frame_generation::FrameGenerationStatus>>,
 ) {
     for mut text in &mut labels {
@@ -310,6 +311,10 @@ fn status_text(
             .into()
         };
         text.push_str(&format!("\nResolution: {}. Drag the slider; release to apply.\nRay tracing uses Ray Reconstruction; raster uses DLSS 4.5.",settings.quality_name()));
+        if let Some(neural) = &neural {
+            text.push_str("\nDLSS 5 Neural Rendering: ");
+            text.push_str(neural.description());
+        }
         #[cfg(target_os = "windows")]
         if let Some(fg) = &fg {
             text.push_str("\n");

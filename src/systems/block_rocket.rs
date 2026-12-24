@@ -60,6 +60,19 @@ pub(crate) struct Built {
 }
 
 impl RocketArt {
+    pub(crate) fn register_ascii(&self, inks: &mut crate::systems::ascii_mode::scenes::SceneInks) {
+        for (mat, ink) in [
+            (&self.hull, "rib"),
+            (&self.paint, "hazard"),
+            (&self.nozzle, "coil"),
+            (&self.metal, "rib"),
+            (&self.cabin, "prison-inside"),
+            (&self.head, "rib"),
+        ] {
+            inks.register(mat, ink);
+        }
+    }
+
     /// New meshes and materials; every surface material id goes in `lit_ids`
     /// (the prison uses that to keep its copy lit).
     pub(crate) fn new(

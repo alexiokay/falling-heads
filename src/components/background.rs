@@ -6,7 +6,7 @@ use std::collections::HashMap;
 #[derive(Component)]
 pub struct Background {
     pub biome: BiomeType,
-    /// Stable world-grid coordinate; independent of ECS iteration order.
+    /// Stable panel coordinate, independent of ECS iteration order.
     pub cell: IVec2,
 }
 
@@ -14,5 +14,5 @@ pub struct Background {
 #[derive(Resource, Default)]
 pub struct BackgroundCache {
     pub materials: HashMap<BiomeType, Handle<StandardMaterial>>,
-    pub mesh: Option<Handle<Mesh>>, // Single 64x64 mesh used by all backgrounds
+    pub mesh: Option<Handle<Mesh>>, // Single shared mesh, eight by eight tiles
 }

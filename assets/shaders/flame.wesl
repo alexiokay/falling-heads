@@ -1,3 +1,4 @@
+import super::ascii_effect::ink;
 import bevy_pbr::render::forward_io::VertexOutput;
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> effect:vec4<f32>;
 @fragment fn fragment(in:VertexOutput)->@location(0) vec4<f32> {
@@ -9,5 +10,5 @@ import bevy_pbr::render::forward_io::VertexOutput;
     let alpha=edge*smoothstep(0.0,0.10,y)*(1.0-smoothstep(0.82,1.0,y));
     let core=(1.0-smoothstep(0.0,width*0.7,abs(x)))*(1.0-smoothstep(0.15,0.65,y));
     let colour=mix(vec3<f32>(1.8,0.24,0.025),vec3<f32>(3.4,1.9,0.5),core);
-    return vec4<f32>(colour,alpha);
+    return ink(vec4<f32>(colour,alpha), in.uv, vec2<f32>(6.0, 8.0), effect.x, 1u);
 }

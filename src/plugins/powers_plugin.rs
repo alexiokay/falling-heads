@@ -8,6 +8,7 @@ use crate::components::{
     projectile::{Arrow, Laser},
     villager::Villager,
 };
+#[cfg(test)]
 use crate::events::block_events::BlockDestroyed;
 use crate::events::damage_events::EntityDamaged;
 use crate::plugins::gameplay_plugin::break_block;
@@ -95,6 +96,7 @@ pub fn spawn_tnt(
             Tnt {
                 timer: Timer::from_seconds(TNT_FUSE_TIME, TimerMode::Once),
             },
+            crate::systems::ascii_mode::scenes::Symbol("tnt-atlas"),
             avian_physics::tnt(), // Avian physics for TNT
             Mesh3d(mesh_cache.tnt_mesh.clone()),
             MeshMaterial3d(materials.add(StandardMaterial {
@@ -182,7 +184,6 @@ fn tnt_explosion(
     explosion_query: Query<(Entity, &Explosion, &Transform), Added<Explosion>>,
     block_query: BreakableBlocks,
     spatial_hash: Res<SpatialHash>,
-    mut destroyed: MessageWriter<BlockDestroyed>,
     mut broken: Local<std::collections::HashSet<Entity>>,
     mut entity_query: Query<
         (Entity, &Transform, &mut LinearVelocity),
@@ -258,7 +259,6 @@ fn tnt_explosion(
             if explosion_pos.distance(block_transform.translation) < explosion.radius {
                 break_block(
                     &mut commands,
-                    &mut destroyed,
                     &mut broken,
                     block_entity,
                     *kind,
@@ -456,7 +456,6 @@ fn laser_update(
     )>,
     block_query: BreakableBlocks,
     spatial_hash: Res<SpatialHash>,
-    mut destroyed: MessageWriter<BlockDestroyed>,
     mut broken: Local<std::collections::HashSet<Entity>>,
 ) {
     broken.clear();
@@ -502,7 +501,6 @@ fn laser_update(
                 {
                     break_block(
                         &mut commands,
-                        &mut destroyed,
                         &mut broken,
                         block_entity,
                         *kind,
@@ -537,7 +535,6 @@ fn laser_update(
                 {
                     break_block(
                         &mut commands,
-                        &mut destroyed,
                         &mut broken,
                         block_entity,
                         *kind,
@@ -752,10 +749,8 @@ fn update_arrow_barrage(
                 crate::components::projectile::Arrow::new_friendly(1), // Friendly arrow - won't hit hero/villagers
                 RigidBody::Dynamic,
                 LinearVelocity(velocity),
-                GravityScale(1.0),     // Use global gravity
-                Mass(0.1),             // CRITICAL: Must have mass to prevent NaN
-                Collider::sphere(8.0), // Small spherical collider for arrow tip (follows center of mass)
-                Sensor,                // Don't physically collide, just detect overlaps
+                GravityScale(1.0), // Use global gravity
+                crate::components::bundles::avian_physics::round_sensor(0.1, 8.),
                 CollisionLayers::new(GameLayer::Arrow, GameLayer::Arrow.filters()),
                 LockedAxes::ROTATION_LOCKED, // Prevent physics from rotating arrow (we control rotation manually)
                 NoTransformEasing, // Disable interpolation for fast-moving arrows (causes visual lag)
@@ -1074,44 +1069,68 @@ fn update_barrier_impacts(
     }
 }
 
-/// Spawn a magnetic field around the hero that attracts resources
-pub fn spawn_magnet_field(
-    commands: &mut Commands,
-    owner_entity: Entity,
-    owner_position: Vec3,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
-    asset_server: &Res<AssetServer>,
-) {
+// The outer bright edge of the painted ring is at pixel 121 of a 128 px radius.
+// Scaling the mesh once keeps the magnetic reach and its visible boundary aligned.
+const MAGNET_RADIUS: f32 = 600.0;
+
+#[derive(Resource, Clone)]
+struct MagnetArt {
+    mesh: Handle<Mesh>,
+    material: Handle<StandardMaterial>,
+}
+
+impl FromWorld for MagnetArt {
+    fn from_world(world: &mut World) -> Self {
+        let texture = world
+            .resource::<AssetServer>()
+            .load("textures/effects/magnet_field.png");
+        let mesh = world
+            .resource_mut::<Assets<Mesh>>()
+            .add(Circle::new(MAGNET_RADIUS * 128.0 / 121.0));
+        let material = world
+            .resource_mut::<Assets<StandardMaterial>>()
+            .add(StandardMaterial {
+                base_color_texture: Some(texture),
+                unlit: true,
+                alpha_mode: AlphaMode::Blend,
+                cull_mode: None,
+                ..default()
+            });
+        Self { mesh, material }
+    }
+}
+
+/// A second activation refreshes the field. Check at command flush time so two
+/// chat commands in the same frame cannot stack their rings or their forces.
+pub fn spawn_magnet_field(commands: &mut Commands, owner_entity: Entity) {
     use crate::components::projectile::MagnetField;
 
-    let magnet_radius = 600.0; // Radius in which resources are attracted (doubled)
-    let pull_strength = 2000.0; // Force applied to pull resources (4x stronger)
-
-    // Load magnet visual effect (golden/orange glowing ring)
-    let magnet_texture = asset_server.load("textures/effects/magnet_field.png");
-
-    // Spawn magnet field visual
-    commands.spawn((
-        MagnetField {
-            lifetime: Timer::from_seconds(8.0, TimerMode::Once),
-            radius: magnet_radius,
-            pull_strength,
-            owner_entity,
-        },
-        Mesh3d(meshes.add(Circle::new(magnet_radius))),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgba(1.0, 0.8, 0.0, 0.4), // Golden semi-transparent
-            base_color_texture: Some(magnet_texture),
-            unlit: true,
-            alpha_mode: AlphaMode::Blend,
-            cull_mode: None,
-            ..default()
-        })),
-        Transform::from_translation(owner_position).with_scale(Vec3::splat(1.2)),
-    ));
-
-    info!("🧲 Magnet field spawned around entity {:?}", owner_entity);
+    commands.queue(move |world: &mut World| {
+        let Some(position) = world.get::<Transform>(owner_entity).map(|t| t.translation) else {
+            return;
+        };
+        let mut fields = world.query::<&mut MagnetField>();
+        if let Some(mut active) = fields
+            .iter_mut(world)
+            .find(|m| m.owner_entity == owner_entity)
+        {
+            active.lifetime.reset();
+            return;
+        }
+        world.init_resource::<MagnetArt>();
+        let art = world.resource::<MagnetArt>().clone();
+        world.spawn((
+            MagnetField {
+                lifetime: Timer::from_seconds(8.0, TimerMode::Once),
+                radius: MAGNET_RADIUS,
+                pull_strength: 2000.0,
+                owner_entity,
+            },
+            Mesh3d(art.mesh),
+            MeshMaterial3d(art.material),
+            Transform::from_translation(position),
+        ));
+    });
 }
 
 /// Update magnet field positions to follow the owner (hero) and apply magnetic pull to resources
@@ -1143,7 +1162,7 @@ fn magnet_update(
 
         // Despawn when lifetime expires
         if magnet.lifetime.is_finished() {
-            commands.entity(magnet_entity).despawn();
+            commands.entity(magnet_entity).try_despawn();
             info!("🧲 Magnet field expired");
             continue;
         }
@@ -1153,33 +1172,22 @@ fn magnet_update(
             let hero_pos = hero_transform.translation;
             magnet_transform.translation = hero_pos;
 
-            // Apply magnetic pull to all resources within radius
-            for (resource_transform, mut resource_velocity) in resource_query.iter_mut() {
-                let resource_pos = resource_transform.translation;
-                let dx = hero_pos.x - resource_pos.x;
-                let dy = hero_pos.y - resource_pos.y;
-                let distance = (dx * dx + dy * dy).sqrt();
-
-                // Only pull if within magnet radius
-                if distance < magnet.radius && distance > 10.0 {
-                    // Normalize direction and apply pull force
-                    let pull_x = (dx / distance) * magnet.pull_strength;
-                    let mut pull_y = (dy / distance) * magnet.pull_strength;
-
-                    // BOOST upward pull to overcome gravity when hero is above resource
-                    if dy > 0.0 {
-                        // Hero is above the resource
-                        pull_y *= 3.0; // Triple the upward force to overcome gravity
-                    }
-
-                    // Add pull force to current velocity
-                    resource_velocity.x += pull_x * time.delta_secs();
-                    resource_velocity.y += pull_y * time.delta_secs();
+            let reach_squared = magnet.radius * magnet.radius;
+            let step = magnet.pull_strength * time.delta_secs();
+            for (resource_transform, mut velocity) in &mut resource_query {
+                let delta = (hero_pos - resource_transform.translation).truncate();
+                let distance_squared = delta.length_squared();
+                // No pull inside the pickup zone or beyond the visible edge.
+                if distance_squared > 100.0 && distance_squared < reach_squared {
+                    let pull = delta * (step / distance_squared.sqrt());
+                    velocity.x += pull.x;
+                    // Preserve the extra lift against gravity for resources below the hero.
+                    velocity.y += if delta.y > 0.0 { pull.y * 3.0 } else { pull.y };
                 }
             }
         } else {
             // Owner doesn't exist, despawn magnet
-            commands.entity(magnet_entity).despawn();
+            commands.entity(magnet_entity).try_despawn();
         }
     }
 }
@@ -1187,6 +1195,94 @@ fn magnet_update(
 #[cfg(test)]
 mod beam_cleanup_tests {
     use super::*;
+
+    #[test]
+    fn magnet_refreshes_once_even_for_simultaneous_commands() {
+        use crate::components::projectile::MagnetField;
+        let mut world = World::new();
+        world.insert_resource(MagnetArt {
+            mesh: default(),
+            material: default(),
+        });
+        let owner = world.spawn(Transform::from_xyz(24., 42., 0.)).id();
+        let stale = world.spawn(Transform::IDENTITY).id();
+        world.despawn(stale);
+        spawn_magnet_field(&mut world.commands(), stale);
+        spawn_magnet_field(&mut world.commands(), owner);
+        spawn_magnet_field(&mut world.commands(), owner);
+        world.flush();
+        let mut fields = world.query::<(&mut MagnetField, &Transform)>();
+        let (mut field, transform) = fields.single_mut(&mut world).unwrap();
+        assert_eq!(field.owner_entity, owner);
+        assert_eq!(transform.translation, Vec3::new(24., 42., 0.));
+        assert_eq!(field.radius, MAGNET_RADIUS);
+        assert_eq!(transform.scale, Vec3::ONE);
+        field.lifetime.tick(std::time::Duration::from_secs(5));
+        spawn_magnet_field(&mut world.commands(), owner);
+        world.flush();
+        let (field, _) = fields.single(&world).unwrap();
+        assert_eq!(field.lifetime.remaining_secs(), 8.);
+    }
+
+    #[test]
+    fn magnet_pulls_only_nearby_ore_and_ends_with_the_hero() {
+        use crate::components::{
+            projectile::MagnetField,
+            resource::{Resource as Ore, ResourceType},
+        };
+
+        let mut app = App::new();
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_millis(100));
+        app.insert_resource(time)
+            .insert_resource(MagnetArt {
+                mesh: default(),
+                material: default(),
+            })
+            .add_systems(Update, magnet_update);
+        let world = app.world_mut();
+        let hero = world
+            .spawn((
+                Hero {
+                    move_direction: 1.,
+                    direction_change_timer: Timer::default(),
+                },
+                Transform::IDENTITY,
+            ))
+            .id();
+        let ore = [
+            Vec3::X * 599.,
+            Vec3::X * 600.,
+            Vec3::ZERO,
+            Vec3::NEG_Y * 100.,
+        ]
+        .map(|p| {
+            world
+                .spawn((
+                    Transform::from_translation(p),
+                    Ore {
+                        resource_type: ResourceType::Gold,
+                    },
+                    LinearVelocity(Vec3::ZERO),
+                ))
+                .id()
+        });
+        spawn_magnet_field(&mut world.commands(), hero);
+        spawn_magnet_field(&mut world.commands(), hero);
+        world.flush();
+        app.update();
+        let world = app.world_mut();
+        let velocity = ore.map(|e| world.get::<LinearVelocity>(e).unwrap().0);
+        assert!(velocity[0].abs_diff_eq(Vec3::NEG_X * 200., 0.001));
+        assert_eq!(velocity[1], Vec3::ZERO);
+        assert_eq!(velocity[2], Vec3::ZERO);
+        assert!(velocity[3].abs_diff_eq(Vec3::Y * 600., 0.001));
+        world.despawn(hero);
+        app.update();
+        let world = app.world_mut();
+        assert_eq!(world.query::<&MagnetField>().iter(world).count(), 0);
+    }
+
     #[test]
     fn overlapping_beams_remove_a_block_and_its_embedded_arrow_once() {
         let mut app = App::new();

@@ -15,6 +15,7 @@ pub enum XpSource {
     BlockBroken,
     /// Extra XP from a combo streak's multiplier.
     Combo,
+    Expedition,
 }
 
 /// Event fired when player levels up

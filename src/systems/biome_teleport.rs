@@ -15,6 +15,20 @@ pub struct BiomeTeleport {
     pub elapsed: f32,
     pub progress: f32,
     requested: Option<Vec3>,
+    /// Atlas returns spend coal only when the matching safe landing commits.
+    pub(crate) atlas_ticket: Option<Vec3>,
+}
+pub(crate) const RETURN_FARE: u32 = 2;
+
+fn landing_offsets() -> &'static [(i32, i32, i32)] {
+    static CELLS: std::sync::OnceLock<Vec<(i32, i32, i32)>> = std::sync::OnceLock::new();
+    CELLS.get_or_init(|| {
+        let mut offsets: Vec<_> = (-48..=48)
+            .flat_map(|x| (-48..=48).map(move |y| (x * x + y * y, x, y)))
+            .collect();
+        offsets.sort_unstable();
+        offsets
+    })
 }
 pub const CHARGE_SECONDS: f32 = 0.55;
 pub const REVEAL_SECONDS: f32 = 0.40;
@@ -31,12 +45,20 @@ impl Plugin for BiomeTeleportPlugin {
             );
     }
 }
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct LandingWorld<'w> {
+    fluids: Option<Res<'w, crate::systems::fluids::FluidWorld>>,
+    loaded: Res<'w, crate::components::chunk::LoadedChunks>,
+    pack: Option<ResMut<'w, crate::resources::inventory::Inventory>>,
+    center: ResMut<'w, crate::resources::action_center::ActionCenter>,
+    spatial: ResMut<'w, crate::resources::spatial_hash::SpatialHash>,
+}
+
 /// Commit only after the destination is loaded, selecting real empty cells (including decorations).
 pub(crate) fn finish_biome_teleport(
     time: Res<Time>,
-    fluids: Option<Res<crate::systems::fluids::FluidWorld>>,
     mut teleport: ResMut<BiomeTeleport>,
-    loaded: Res<crate::components::chunk::LoadedChunks>,
+    landing: LandingWorld,
     mut hero: Query<
         (
             &mut Transform,
@@ -54,14 +76,22 @@ pub(crate) fn finish_biome_teleport(
             Without<crate::components::block::Block>,
         ),
     >,
-    mut center: ResMut<crate::resources::action_center::ActionCenter>,
-    mut spatial: ResMut<crate::resources::spatial_hash::SpatialHash>,
 ) {
+    let LandingWorld {
+        fluids,
+        loaded,
+        mut pack,
+        mut center,
+        mut spatial,
+    } = landing;
     use crate::{
         components::chunk::world_to_chunk_coords,
         utils::{biome_utils::determine_biome_at_position, constants::BLOCK_SIZE},
     };
     let Some(target) = teleport.target else {
+        if teleport.atlas_ticket.is_some() {
+            teleport.atlas_ticket = None;
+        }
         if teleport.phase != TeleportPhase::Idle {
             teleport.elapsed += time.delta_secs();
             let duration = if teleport.phase == TeleportPhase::Failed {
@@ -85,6 +115,7 @@ pub(crate) fn finish_biome_teleport(
     teleport.elapsed += time.delta_secs().min(0.1);
     if teleport.elapsed > 5.0 {
         teleport.target = None;
+        teleport.atlas_ticket = None;
         teleport.phase = TeleportPhase::Failed;
         teleport.elapsed = 0.0;
         warn!("Teleport preparation timed out; keeping the player at the source");
@@ -111,12 +142,9 @@ pub(crate) fn finish_biome_teleport(
     let bx = (target.x / BLOCK_SIZE).round() as i32;
     let by = (target.y / BLOCK_SIZE).round() as i32;
     let biome = determine_biome_at_position(target.x, target.y);
-    let mut candidates: Vec<_> = (-48..=48)
-        .flat_map(|dx| (-48..=48).map(move |dy| (dx * dx + dy * dy, bx + dx, by + dy)))
-        .collect();
-    candidates.sort_unstable();
     let destination = [1, 0].into_iter().find_map(|clearance| {
-        candidates.iter().copied().find_map(|(_, x, y)| {
+        landing_offsets().iter().copied().find_map(|(_, dx, dy)| {
+            let (x, y) = (bx + dx, by + dy);
             let p = Vec3::new(x as f32 * BLOCK_SIZE, y as f32 * BLOCK_SIZE, target.z);
             (determine_biome_at_position(p.x, p.y) == biome
                 && (-clearance..=clearance).all(|dx| {
@@ -136,6 +164,7 @@ pub(crate) fn finish_biome_teleport(
         return;
     }
     teleport.target = None;
+    let ticket = teleport.atlas_ticket.take();
     let Some(destination) = destination else {
         teleport.phase = TeleportPhase::Failed;
         teleport.elapsed = 0.0;
@@ -143,8 +172,18 @@ pub(crate) fn finish_biome_teleport(
         return;
     };
     let Ok((mut transform, mut velocity, position)) = hero.single_mut() else {
+        teleport.phase = TeleportPhase::Failed;
+        teleport.elapsed = 0.0;
         return;
     };
+    if ticket == Some(target) {
+        let Some(inventory) = pack.as_mut().filter(|bag| bag.coal >= RETURN_FARE) else {
+            teleport.phase = TeleportPhase::Failed;
+            teleport.elapsed = 0.;
+            return;
+        };
+        inventory.coal -= RETURN_FARE;
+    }
     teleport.phase = TeleportPhase::Revealing;
     teleport.elapsed = 0.0;
     // Avian 0.8 treats Update/PostUpdate Transform edits as teleports and resets easing.
@@ -177,6 +216,50 @@ mod tests {
     };
     #[test]
     fn teleport_waits_for_chunks_then_moves_player_camera_and_collision_index_together() {
+        check_landing(None, 0);
+    }
+
+    #[test]
+    fn stalled_gate_does_not_spend_coal_or_leave_a_ticket() {
+        let mut app = App::new();
+        let target = Vec3::new(0., 90000., 10.);
+        app.insert_resource(Time::<()>::default())
+            .insert_resource(BiomeTeleport {
+                target: Some(target),
+                atlas_ticket: Some(target),
+                ..default()
+            })
+            .init_resource::<LoadedChunks>()
+            .init_resource::<ActionCenter>()
+            .insert_resource(SpatialHash::new(256.))
+            .insert_resource(crate::resources::inventory::Inventory {
+                coal: RETURN_FARE,
+                ..default()
+            })
+            .add_systems(Update, finish_biome_teleport);
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f32(0.1));
+        for _ in 0..55 {
+            app.update();
+        }
+        let travel = app.world().resource::<BiomeTeleport>();
+        assert!(travel.phase == TeleportPhase::Failed);
+        assert!(travel.target.is_none() && travel.atlas_ticket.is_none());
+        assert_eq!(
+            app.world()
+                .resource::<crate::resources::inventory::Inventory>()
+                .coal,
+            RETURN_FARE
+        );
+    }
+
+    #[test]
+    fn atlas_return_only_charges_once_on_a_confirmed_landing() {
+        check_landing(Some(RETURN_FARE + 1), 1);
+    }
+
+    fn check_landing(coal: Option<u32>, expected: u32) {
         let target = Vec3::new(
             0.,
             nearest_biome_y(130000., crate::components::block::BiomeType::Desert),
@@ -186,11 +269,16 @@ mod tests {
         app.insert_resource(Time::<()>::default())
             .insert_resource(BiomeTeleport {
                 target: Some(target),
+                atlas_ticket: coal.map(|_| target),
                 ..default()
             })
             .init_resource::<LoadedChunks>()
             .init_resource::<ActionCenter>()
             .insert_resource(SpatialHash::new(256.))
+            .insert_resource(crate::resources::inventory::Inventory {
+                coal: coal.unwrap_or(0),
+                ..default()
+            })
             .add_systems(Update, finish_biome_teleport);
         app.world_mut()
             .resource_mut::<Time>()
@@ -226,6 +314,12 @@ mod tests {
             130000.
         );
         assert!(app.world().resource::<BiomeTeleport>().target.is_some());
+        assert_eq!(
+            app.world()
+                .resource::<crate::resources::inventory::Inventory>()
+                .coal,
+            coal.unwrap_or(0)
+        );
         let (cx, cy) =
             crate::components::chunk::world_to_chunk_coords(target.x, target.y, BLOCK_SIZE);
         for dx in -1..=1 {
@@ -259,6 +353,18 @@ mod tests {
                 .contains(&solid)
         );
         assert!(app.world().resource::<BiomeTeleport>().target.is_none());
+        assert_eq!(
+            app.world()
+                .resource::<crate::resources::inventory::Inventory>()
+                .coal,
+            expected
+        );
+        assert!(
+            app.world()
+                .resource::<BiomeTeleport>()
+                .atlas_ticket
+                .is_none()
+        );
         // Clicking the same destination during reveal must charge again.
         {
             let mut travel = app.world_mut().resource_mut::<BiomeTeleport>();

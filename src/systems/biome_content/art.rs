@@ -2,7 +2,7 @@ use super::catalog::{TILES, Tile};
 use bevy::prelude::*;
 use std::collections::HashMap;
 #[derive(Resource)]
-pub(super) struct Art {
+pub(crate) struct Art {
     pub cube: Handle<Mesh>,
     pub face: Handle<Mesh>,
     pub plant: Handle<Mesh>,

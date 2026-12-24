@@ -28,6 +28,13 @@ struct Leg {
     index: usize,
 }
 #[derive(Component)]
+struct Foot {
+    spider: Entity,
+    side: f32,
+    index: usize,
+}
+
+#[derive(Component)]
 pub(crate) struct Web {
     life: f32,
     tick: f32,
@@ -36,6 +43,7 @@ pub(crate) struct Web {
 struct Art {
     head: Handle<Mesh>,
     cube: Handle<Mesh>,
+    abdomen: Handle<Mesh>,
     web: Handle<Mesh>,
     shell: Handle<StandardMaterial>,
     joint: Handle<StandardMaterial>,
@@ -63,16 +71,17 @@ fn setup(
     server: Res<AssetServer>,
 ) {
     commands.insert_resource(Art {
-        head: meshes.add(Rectangle::new(64., 64.)),
+        head: meshes.add(Rectangle::new(36., 27.)),
+        abdomen: meshes.add(Sphere::new(0.5).mesh().uv(18, 12)),
         cube: meshes.add(Cuboid::new(1., 1., 1.)),
         web: meshes.add(Rectangle::new(120., 120.)),
         shell: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.13, 0.105, 0.095),
+            base_color: Color::srgb(0.32, 0.25, 0.22),
             perceptual_roughness: 0.9,
             ..default()
         }),
         joint: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.23, 0.18, 0.13),
+            base_color: Color::srgb(0.49, 0.39, 0.31),
             ..default()
         }),
         eyes: materials.add(StandardMaterial {
@@ -112,6 +121,7 @@ fn part(
             ChildOf(root),
             Mesh3d(art.cube.clone()),
             MeshMaterial3d(material),
+            super::ascii_mode::scenes::Symbol("spider-leg"),
             Transform::from_translation(position).with_scale(size),
         ))
         .id()
@@ -127,12 +137,13 @@ fn attach(
         if enemy.enemy_type != EnemyType::Spider {
             continue;
         }
-        // Flat pack face, matching other heads; three hinged legs on each side.
+        // The face remains on the physics owner so damage tints still reach it.
         let face_source = materials.get(&art.eyes).unwrap().clone();
         let face = materials.add(face_source);
         commands.entity(e).insert((
-            Mesh3d(art.web.clone()),
+            Mesh3d(head_mesh.clone()),
             MeshMaterial3d(face),
+            super::ascii_mode::scenes::Symbol("spider-eyes"),
             Spider {
                 cooldown: 1.2,
                 windup: 0.,
@@ -142,15 +153,28 @@ fn attach(
                 age: 0.,
             },
         ));
-        // Use a 64-unit head mesh, without scaling the physics owner or children.
-        commands.entity(e).insert(Mesh3d(head_mesh.clone()));
+        for (center, size) in [
+            (Vec3::new(0., 19., -13.), Vec3::new(51., 43., 23.)),
+            (Vec3::new(0., 1., -9.), Vec3::new(36., 30., 17.)),
+        ] {
+            commands.spawn((
+                ChildOf(e),
+                Mesh3d(art.abdomen.clone()),
+                MeshMaterial3d(art.shell.clone()),
+                super::ascii_mode::scenes::Symbol("spider-shell"),
+                Transform::from_translation(center).with_scale(size),
+            ));
+        }
         for side in [-1., 1.] {
-            for index in 0..3 {
+            for index in 0..4 {
                 let root = commands
                     .spawn((
                         ChildOf(e),
                         Leg { side, index },
-                        Transform::from_xyz(side * 27., (index as f32 - 1.) * 18., -1.),
+                        Transform::from_xyz(side * 13., 17. - index as f32 * 8., -3.)
+                            .with_rotation(Quat::from_rotation_z(
+                                side * (0.72 - index as f32 * 0.41),
+                            )),
                         Visibility::Inherited,
                     ))
                     .id();
@@ -158,22 +182,27 @@ fn attach(
                     &mut commands,
                     root,
                     &art,
-                    Vec3::new(side * 14., 0., 0.),
-                    Vec3::new(28., 5., 3.),
-                    art.shell.clone(),
+                    Vec3::new(side * 13., 0., 0.),
+                    Vec3::new(26., 4.5, 4.),
+                    art.joint.clone(),
                 );
                 let foot = part(
                     &mut commands,
                     root,
                     &art,
-                    Vec3::new(side * 34., -7., 0.),
-                    Vec3::new(24., 4., 3.),
-                    art.shell.clone(),
+                    Vec3::new(side * 36., -8., 0.),
+                    Vec3::new(29., 3.2, 3.),
+                    art.joint.clone(),
                 );
+                commands.entity(foot).insert(Foot {
+                    spider: e,
+                    side,
+                    index,
+                });
                 commands.entity(foot).insert(
-                    Transform::from_xyz(side * 34., -7., 0.)
-                        .with_rotation(Quat::from_rotation_z(-side * 0.55))
-                        .with_scale(Vec3::new(24., 4., 3.)),
+                    Transform::from_xyz(side * 36., -9., 0.)
+                        .with_rotation(Quat::from_rotation_z(-side * 0.76))
+                        .with_scale(Vec3::new(29., 3.2, 3.)),
                 );
             }
         }
@@ -300,18 +329,37 @@ fn spawn_web(commands: &mut Commands, art: &Art, p: Vec3) {
     ));
 }
 fn animate(
-    time: Res<Time>,
-    parents: Query<&Spider>,
+    parents: Query<(&Spider, Option<&LinearVelocity>)>,
     mut legs: Query<(&ChildOf, &Leg, &mut Transform)>,
+    mut feet: Query<(&Foot, &mut Transform), Without<Leg>>,
 ) {
     for (parent, leg, mut t) in &mut legs {
-        let Ok(s) = parents.get(parent.parent()) else {
+        let Ok((s, velocity)) = parents.get(parent.parent()) else {
             continue;
         };
-        let phase = time.elapsed_secs() * 9. + leg.index as f32 * std::f32::consts::PI + leg.side;
+        let stride = velocity.map_or(0., |v| (v.x.abs() / 100.).min(1.));
+        let phase = s.age * 8. + leg.index as f32 * 2.45 + leg.side * 1.55;
         let crouch = if s.windup > 0. { 0.65 } else { 0. };
         t.rotation = Quat::from_rotation_z(
-            leg.side * ((leg.index as f32 - 1.) * 0.26 + crouch * 0.25) + phase.sin() * 0.16,
+            leg.side
+                * (0.72 - leg.index as f32 * 0.41 - crouch * 0.45
+                    + phase.sin() * (0.035 + stride * 0.22)),
+        );
+    }
+    for (foot, mut transform) in &mut feet {
+        let Ok((spider, velocity)) = parents.get(foot.spider) else {
+            continue;
+        };
+        let speed = velocity.map_or(0., |v| (v.x.abs() / 100.).min(1.));
+        let phase = spider.age * 8. + foot.index as f32 * 2.45 + foot.side * 1.55;
+        let flex = 0.76
+            + phase.cos() * (0.045 + speed * 0.24)
+            + if spider.windup > 0. { 0.24 } else { 0. };
+        transform.rotation = Quat::from_rotation_z(-foot.side * flex);
+        transform.translation = Vec3::new(
+            foot.side * (26. + 14.5 * flex.cos()),
+            -14.5 * flex.sin(),
+            0.,
         );
     }
 }
@@ -373,6 +421,7 @@ mod tests {
             .init_resource::<crate::resources::settings::GameSettings>()
             .insert_resource(Art {
                 head: default(),
+                abdomen: default(),
                 cube: default(),
                 web: default(),
                 shell: default(),

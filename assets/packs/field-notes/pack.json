@@ -1,0 +1,10 @@
+{
+  "name": "Field Notes",
+  "author": "Falling Heads",
+  "license": "Original game artwork. See the Free pack for inherited assets.",
+  "extends": "free",
+  "credits": [
+    "Field crew, creatures, terrain and minerals drawn in tools/field-notes.",
+    "Sound, effects, models and remaining art inherit the Free pack credits."
+  ]
+}

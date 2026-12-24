@@ -35,15 +35,31 @@ fn migrate_old_folder(base: &std::path::Path) {
     });
 }
 
+/// The Field Notes shortcut shares the world ledger, sound, controls and
+/// character. Its backdrop and graphics never overwrite an ASCII setup.
+fn presentation_file(name: &str, separate: bool) -> &str {
+    match (name, separate) {
+        ("asset-pack.json", true) => "field-notes-pack.json",
+        ("graphics-settings.json", true) => "field-notes-graphics.json",
+        _ => name,
+    }
+}
+
+pub(crate) fn field_notes_profile() -> bool {
+    std::env::var_os("FALLING_HEADS_PRESENTATION").is_some_and(|s| s == "field-notes")
+}
+
 /// Reads a settings file from the user config folder, falling back to the
 /// legacy copy in the working directory.
 pub fn read_settings_file(file: &str) -> Option<String> {
+    let file = presentation_file(file, field_notes_profile());
     std::fs::read_to_string(settings_path(file))
         .or_else(|_| std::fs::read_to_string(file))
         .ok()
 }
 
 pub fn write_settings_file(file: &str, contents: &str) {
+    let file = presentation_file(file, field_notes_profile());
     let path = settings_path(file);
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -154,6 +170,17 @@ pub fn save_game_settings(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_launchers_share_progress_but_never_overwrite_an_ascii_pack() {
+        for name in ["asset-pack.json", "graphics-settings.json"] {
+            assert_ne!(presentation_file(name, true), name);
+            assert_eq!(presentation_file(name, false), name);
+        }
+        for name in ["character.json", "expedition.json", "game-settings.json"] {
+            assert_eq!(presentation_file(name, true), name);
+        }
+    }
 
     #[test]
     fn missing_fields_keep_defaults_instead_of_resetting_everything() {

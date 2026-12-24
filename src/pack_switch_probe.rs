@@ -17,6 +17,7 @@ struct Probe {
     other: String,
     /// Pixels of the sampled images under the first pack.
     original: Vec<Vec<u8>>,
+    face_files: [Handle<Image>; 2],
 }
 
 fn pixels(w: &World, handle: &Handle<Image>) -> Option<Vec<u8>> {
@@ -26,13 +27,53 @@ fn pixels(w: &World, handle: &Handle<Image>) -> Option<Vec<u8>> {
 }
 
 /// Sand and dirt textures, plus the oak log and pumpkin atlases built from textures.
-fn samples(w: &World) -> Option<Vec<Vec<u8>>> {
+fn samples(w: &mut World) -> Option<Vec<Vec<u8>>> {
     let t = w.get_resource::<BlockTextures>()?;
     let a = w.get_resource::<BlockAtlases>()?;
-    [&t.sand, &t.dirt, &a.oak_log, &a.pumpkin]
+    let mut result: Vec<_> = [&t.sand, &t.dirt, &a.oak_log, &a.pumpkin]
         .into_iter()
         .map(|h| pixels(w, h))
-        .collect()
+        .collect::<Option<_>>()?;
+    let material = w
+        .query_filtered::<&MeshMaterial3d<StandardMaterial>, With<crate::components::hero::Hero>>()
+        .single(w)
+        .ok()?;
+    let visible = w
+        .resource::<Assets<StandardMaterial>>()
+        .get(material)?
+        .base_color_texture
+        .as_ref()?;
+    let source = crate::systems::ascii_mode::original_image(w, visible);
+    let character = w
+        .resource::<crate::systems::character_select::ChosenCharacter>()
+        .character;
+    let face = crate::systems::character_select::CHARACTERS[character].face;
+    assert_eq!(
+        source.path()?.path(),
+        std::path::Path::new(face),
+        "hero bypassed the selected theme"
+    );
+    result.push(pixels(w, source)?);
+    result.push(pixels(w, visible)?);
+    Some(result)
+}
+
+fn check_face(w: &mut World, pixels: &[Vec<u8>], index: usize) {
+    crate::systems::asset_packs::verify_pack_scenery(w);
+    let file = &w.resource::<Probe>().face_files[index];
+    let expected = w
+        .resource::<Assets<Image>>()
+        .get(file)
+        .expect("pack portrait file loaded");
+    assert!(
+        Some(pixels[4].as_slice()) == expected.data.as_deref(),
+        "wrong pack supplied the hero"
+    );
+    let printed = crate::systems::ascii_mode::expected_portrait(w, expected);
+    assert!(
+        Some(pixels[5].as_slice()) == printed.data.as_deref(),
+        "hero still displays the other theme's pixels"
+    );
 }
 
 fn capture(w: &mut World, name: &str) {
@@ -64,12 +105,27 @@ pub fn run(w: &mut World) {
         }
         let packs = w.resource::<AssetPacks>();
         let first = packs.active.clone();
+        let preferred = if first == "moonlit-cemetery" {
+            "minecraft"
+        } else {
+            "moonlit-cemetery"
+        };
         let other = packs
             .installed
             .iter()
-            .map(|p| p.id.clone())
-            .find(|id| *id != first)
-            .expect("pack switch test needs two installed packs");
+            .find(|p| p.id == preferred)
+            .or_else(|| packs.installed.iter().find(|p| p.id != first))
+            .expect("pack switch test needs two installed packs")
+            .id
+            .clone();
+        let character = w
+            .resource::<crate::systems::character_select::ChosenCharacter>()
+            .character;
+        let face = crate::systems::character_select::CHARACTERS[character].face;
+        let face_files = [&first, &other].map(|id| {
+            w.resource::<AssetServer>()
+                .load(format!("packs/{id}/{face}"))
+        });
         eprintln!("[PACKS] start on {first}, switching to {other}");
         w.insert_resource(Probe {
             step: 0,
@@ -77,6 +133,7 @@ pub fn run(w: &mut World) {
             first,
             other,
             original,
+            face_files,
         });
         capture(w, "before");
         return;
@@ -91,6 +148,7 @@ pub fn run(w: &mut World) {
     match step {
         0 if now - since > 1.0 => {
             let other = p.other.clone();
+            check_face(w, &now_pixels, 0);
             w.write_message(SwitchPack(other));
             advance(w, now);
         }
@@ -108,6 +166,7 @@ pub fn run(w: &mut World) {
             "Textures did not all change after switching"
         ),
         2 if now - since > SETTLE => {
+            check_face(w, &now_pixels, 1);
             capture(w, "switched");
             advance(w, now);
         }
@@ -129,6 +188,7 @@ pub fn run(w: &mut World) {
             "Textures did not return after switching back"
         ),
         5 if now - since > SETTLE => {
+            check_face(w, &now_pixels, 0);
             capture(w, "restored");
             advance(w, now);
         }

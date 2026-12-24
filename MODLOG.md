@@ -293,3 +293,19 @@ Backup: target/combat-fixes-backup-20261027-164008. Design: design/COMBAT_RENDER
 - Installed and launcher-resolved build `20261028-143554-83befe406f`, SHA256 `83BEFE406F6F54083A2B9FF59457E892428FBAA08CF48C52E24468FFF30137AD`; 474 assets, nine runtime DLLs, matching symbols. Restart through Falling Heads - Play to load the shorter timer.
 - Logs: target/snow-contact-checks.log, target/snow-contact-build.log, target/snow-contact-publish.log. Source backup: target/snow-contact-backup-20261028-142310. Pending native fixture: tools/Test-FallingHeadsOverhaul.ps1 -SkipBuild -Scene snowghast (only after current game closes; preserve graphics-settings.json).
 - Follow-up native verification after the user closed the game: passed on the exact installed executable hash `83BEFE406F6F54083A2B9FF59457E892428FBAA08CF48C52E24468FFF30137AD`. Observed supported contact 83.6 ms at approximately 60 FPS (including fixed-step/frame observation), with lateral movement and normal upward rebound. All 27 captures completed, including raster/RT ghast transition checks; clean GPU shutdown. Graphics settings restored. The pending native check above is now complete. Evidence: design/verification/snow-contact-20261028.
+
+## Moonlit Cemetery theme
+
+The stock dirt, oak leaf and hero face are 64 × 64. Terrain uses square PNG faces and four-wide directional atlases. Leaves and villagers use a hard alpha mask. The hero loader expects a front-facing JPEG. Moonlit Cemetery supplies original 64 × 64 terrain, 256 × 64 biome atlases and 72 × 72 face drawings. The cemetery props anchor at the bottom of their square, above the supporting block. Its separate portrait and landscape backdrops sit behind the playable world.
+
+### Foreground lettering, 2026-12-04
+
+Moonlit Cemetery now uses larger foreground glyphs with clear counters and strokes. Its terrain pack includes 59 four-edition sheets and ten progressive block-damage masks. The ASCII renderer chooses an edition from the block coordinates and preserves the orientation of atlas faces. Minecraft and other raster packs use the bundled Press Start 2P typeface for soil, sand, masonry, frost and mineral veins. Native cemetery and Minecraft content probes passed. The architecture gate passed with 249 tests and no new lint diagnostics.
+
+### ASCII scene and material pass, 2026-12-04
+
+The installed build 20261204-133633-2e3c8f5fe8 adds three terrain densities, authored character and prop art, eight regional scenery compositions, a continuous prison sky, brighter canopy and End-stone materials, and joined water or lava surface heights. Character portraits and named scene objects bind directly to their glyph art. Regular materials return on disabling ASCII. The desktop launcher and installed art hashes were checked. The ASCII gallery, prison escape, biome atmosphere and architecture checks passed (250 tests).
+
+### Expedition artwork reference, 2026-12-12
+
+The free theme's diamond and gold_ingot inventory textures are single upright 64 x 64 RGBA PNGs. Their centre is the anchor and the visible faceted silhouette fills roughly half of the width. The sampled files contain 389 and 370 colours including 244 and 251 partially transparent edge pixels. The stock XP track is a 728 x 20 horizontal PNG with 17 colours, dark upper and lower edges and translucent fill. Bevy's HUD draws these upright in a screen-space rectangle. The new, separately named field book illustrations use a tighter grid, nearest sampling and hard one-pixel contours for readability at 20–36 logical pixels. The world pack files stay intact.

@@ -1,6 +1,9 @@
 use bevy::prelude::*;
 
-#[derive(Resource, Default)]
+#[derive(
+    Resource, Clone, Copy, Default, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize,
+)]
+#[serde(default)]
 pub struct Inventory {
     pub coal: u32,
     pub iron: u32,

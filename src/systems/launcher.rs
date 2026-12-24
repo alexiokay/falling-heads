@@ -639,8 +639,10 @@ struct LauncherProbe {
 mod visuals;
 use visuals::*;
 
+#[cfg(feature = "probes")]
 #[path = "launcher/probe.rs"]
 mod probe;
+#[cfg(feature = "probes")]
 pub(crate) use probe::*;
 
 #[cfg(test)]

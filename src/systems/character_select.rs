@@ -11,6 +11,8 @@ use bevy::prelude::*;
 use bevy::ui_widgets::Button;
 use serde::{Deserialize, Serialize};
 
+mod expressions;
+
 const CHARACTER_FILE: &str = "character.json";
 
 /// A selectable hero: id saved in settings, name shown, face texture path.
@@ -126,7 +128,10 @@ pub struct CharacterSelectPlugin;
 impl Plugin for CharacterSelectPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(ChosenCharacter::load())
-            .add_systems(Update, (apply_choice, follow_hero_style).chain())
+            .add_systems(
+                Update,
+                (apply_choice, expressions::pose, follow_hero_style).chain(),
+            )
             .add_systems(
                 Update,
                 (
@@ -162,7 +167,8 @@ fn apply_choice(
     }
     for (hero, material, style) in &heroes {
         if let Some(mut m) = materials.get_mut(&material.0) {
-            m.base_color_texture = Some(server.load(CHARACTERS[chosen.character].face));
+            let character = &CHARACTERS[chosen.character];
+            m.base_color_texture = Some(server.load(character.face));
         }
         if style.copied() != Some(chosen.style) {
             commands.entity(hero).try_insert(chosen.style);
@@ -183,18 +189,6 @@ fn follow_hero_style(
     }
 }
 
-fn small_text(text: impl Into<String>) -> impl Bundle {
-    (
-        bevy::picking::Pickable::IGNORE,
-        Text::new(text),
-        TextFont {
-            font_size: FontSize::Px(13.),
-            ..default()
-        },
-        TextColor(Color::srgb(0.7, 0.75, 0.78)),
-    )
-}
-
 fn fill_character_page(
     mut commands: Commands,
     pages: Query<(Entity, &SettingsPageRoot), Added<SettingsPageRoot>>,
@@ -204,9 +198,6 @@ fn fill_character_page(
             continue;
         }
         commands.entity(page).with_children(|p| {
-            p.spawn(small_text(
-                "Pick your hero's face and play style. Applies right away and is saved.",
-            ));
             p.spawn((
                 CharacterList,
                 Node {
@@ -224,6 +215,7 @@ fn refill_character_list(
     mut commands: Commands,
     lists: Query<Entity, With<CharacterList>>,
     added: Query<(), Added<CharacterList>>,
+    skin: Res<super::ui::almanac::Skin>,
     chosen: Res<ChosenCharacter>,
     server: Res<AssetServer>,
 ) {
@@ -232,6 +224,45 @@ fn refill_character_list(
     }
     for list in &lists {
         commands.entity(list).despawn_children().with_children(|p| {
+            use super::ui::almanac::{
+                HAZE, HONEY, MINT, PAPER, SHEET, col, label, picture, rim, row,
+            };
+            let face = &CHARACTERS[chosen.character];
+            let panorama = [0, 4, 5, 2, 1, 7][chosen.character];
+            p.spawn((
+                Node {
+                    width: percent(100),
+                    height: px(139),
+                    padding: UiRect::all(px(13)),
+                    border: UiRect::all(px(2)),
+                    ..row(14.)
+                },
+                ImageNode::new(skin.prints[panorama].clone()),
+                rim(MINT),
+                Pickable::IGNORE,
+            ))
+            .with_children(|scene| {
+                scene.spawn(picture(&server.load::<Image>(face.face), 96., 96.));
+                scene
+                    .spawn((
+                        Node {
+                            width: px(360),
+                            padding: UiRect::all(px(12)),
+                            ..col(5.)
+                        },
+                        BackgroundColor(SHEET),
+                    ))
+                    .with_children(|box_| {
+                        box_.spawn(label(face.name.to_uppercase(), &skin.title, 15., HONEY));
+                        box_.spawn(label(style_blurb(chosen.style), &skin.body, 16., PAPER));
+                    });
+            });
+            p.spawn(label(
+                "Hero    /    Faces are cosmetic. Your selection is saved.",
+                &skin.body,
+                16.,
+                HAZE,
+            ));
             // Faces: a wrapping grid of picture buttons.
             p.spawn(Node {
                 width: Val::Percent(100.),
@@ -280,7 +311,12 @@ fn refill_character_list(
                     });
                 }
             });
-            p.spawn(small_text("Play style"));
+            p.spawn(label(
+                "Play style    /    C   Switch during play",
+                &skin.body,
+                16.,
+                HAZE,
+            ));
             p.spawn(Node {
                 width: Val::Percent(100.),
                 flex_wrap: FlexWrap::Wrap,
@@ -313,7 +349,6 @@ fn refill_character_list(
                     ));
                 }
             });
-            p.spawn(small_text(style_blurb(chosen.style)));
         });
     }
 }
@@ -369,17 +404,23 @@ fn color_buttons(
             (_, Some(s)) => s.0 == chosen.style,
             _ => continue,
         };
-        bg.0 = match interaction {
+        let next = match interaction {
             PickingInteraction::Pressed => Color::srgb(0.20, 0.42, 0.46),
             PickingInteraction::Hovered => Color::srgb(0.16, 0.28, 0.31),
             PickingInteraction::None if selected => Color::srgb(0.13, 0.32, 0.36),
             PickingInteraction::None => Color::srgb(0.10, 0.16, 0.19),
         };
-        *border = BorderColor::all(if selected {
+        if bg.0 != next {
+            bg.0 = next;
+        }
+        let rim = BorderColor::all(if selected {
             Color::srgb(0.55, 0.95, 1.0)
         } else {
             Color::NONE
         });
+        if *border != rim {
+            *border = rim;
+        }
     }
 }
 

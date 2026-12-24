@@ -2,6 +2,7 @@ use super::*;
 
 pub(super) fn setup(
     mut commands: Commands,
+    mut inks: ResMut<crate::systems::ascii_mode::scenes::SceneInks>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut breath: ResMut<Assets<BreathMaterial>>,
@@ -27,7 +28,7 @@ pub(super) fn setup(
     let stage = commands
         .spawn((dragon_stage_transform(), Visibility::Inherited))
         .id();
-    commands.insert_resource(DragonAssets {
+    let art = DragonAssets {
         stage,
         cube: meshes.add(Cuboid::new(1., 1., 1.)),
         quad: meshes.add(Rectangle::new(1., 1.)),
@@ -65,7 +66,18 @@ pub(super) fn setup(
             ..default()
         }),
         breath: breath.add(BreathMaterial { effect: Vec4::ZERO }),
-    });
+    };
+    for (mat, name) in [
+        (&art.skin, "dragon-hide"),
+        (&art.membrane, "dragon-wing"),
+        (&art.scales, "dragon-scales"),
+        (&art.eyes, "dragon-eye"),
+        (&art.bone, "dragon-bone"),
+        (&art.belly, "dragon-belly"),
+    ] {
+        inks.register(mat, name);
+    }
+    commands.insert_resource(art);
 }
 
 pub(super) fn spawn(commands: &mut Commands, p: Vec3, a: &DragonAssets) {

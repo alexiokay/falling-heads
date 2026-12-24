@@ -240,10 +240,10 @@ fn hero_style_hud(
     mut texts: Query<(&mut Text, &mut TextColor), With<HeroStyleText>>,
 ) {
     let style = heroes.iter().next().flatten().copied().unwrap_or_default();
-    let label = format!("Style: {}", style.name());
+    let label = style.name();
     for (mut text, mut color) in &mut texts {
         if text.0 != label {
-            text.0 = label.clone();
+            text.0 = label.to_owned();
             color.0 = style_color(style);
         }
     }

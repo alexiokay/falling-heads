@@ -83,8 +83,8 @@ fn apply_damage_visuals(
                 let private = materials.add(source);
                 commands
                     .entity(event.entity)
-                    .insert((MeshMaterial3d(private), RestoreFace(original)))
-                    .remove::<SharedVillagerFace>();
+                    .try_insert((MeshMaterial3d(private), RestoreFace(original)))
+                    .try_remove::<SharedVillagerFace>();
             }
         }
 
@@ -160,19 +160,16 @@ fn update_damage_visuals(
             // Despawn damage border child entities (only if not already despawned by parent death)
             for child in children.iter() {
                 if border_query.get(child).is_ok() {
-                    // Use get_entity to gracefully handle if already despawned
-                    if let Ok(mut entity_commands) = commands.get_entity(child) {
-                        entity_commands.despawn();
-                    }
+                    commands.entity(child).try_despawn();
                 }
             }
 
-            commands.entity(entity).remove::<DamageVisual>();
+            commands.entity(entity).try_remove::<DamageVisual>();
             if let Some(original) = restore {
                 commands
                     .entity(entity)
-                    .insert((MeshMaterial3d(original.0.clone()), SharedVillagerFace))
-                    .remove::<RestoreFace>();
+                    .try_insert((MeshMaterial3d(original.0.clone()), SharedVillagerFace))
+                    .try_remove::<RestoreFace>();
             }
         } else {
             // If entity is dead, keep damage visual at full intensity (no fade)

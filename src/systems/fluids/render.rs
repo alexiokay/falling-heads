@@ -14,7 +14,7 @@ impl Material for FluidMaterial {
 }
 #[derive(Resource)]
 pub(super) struct VisualAssets {
-    meshes: [Handle<Mesh>; 3],
+    active: [Option<(Entity, Handle<Mesh>)>; 3],
     materials: [Handle<FluidMaterial>; 3],
 }
 pub(super) fn empty_mesh() -> Mesh {
@@ -28,17 +28,9 @@ pub(super) fn empty_mesh() -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, Vec::<[f32; 2]>::new())
     .with_inserted_indices(bevy::mesh::Indices::U32(Vec::new()))
 }
-pub(super) fn setup(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<FluidMaterial>>,
-) {
+pub(super) fn setup(mut commands: Commands, mut materials: ResMut<Assets<FluidMaterial>>) {
     let assets = VisualAssets {
-        meshes: [
-            meshes.add(empty_mesh()),
-            meshes.add(empty_mesh()),
-            meshes.add(empty_mesh()),
-        ],
+        active: Default::default(),
         materials: [
             materials.add(FluidMaterial {
                 effect: Vec4::new(0., 0., 0.72, 0.),
@@ -51,19 +43,6 @@ pub(super) fn setup(
             }),
         ],
     };
-    for i in 0..3 {
-        let mut visual = commands.spawn((
-            Mesh3d(assets.meshes[i].clone()),
-            MeshMaterial3d(assets.materials[i].clone()),
-            Transform::IDENTITY,
-            bevy::camera::visibility::NoFrustumCulling,
-        ));
-        // The shadow pass cannot see the custom alpha mask. Steam would cast
-        // the whole rectangular billboard as a black square onto new obsidian.
-        if i != 1 {
-            visual.insert(bevy::light::NotShadowCaster);
-        }
-    }
     commands.insert_resource(assets);
 }
 
@@ -203,7 +182,12 @@ pub(super) fn exposed_segments(low: f32, high: f32, covers: &[(f32, f32)]) -> Ve
     }
     result
 }
-pub(super) fn liquid_mesh(world: &FluidWorld, kind: Liquid, loaded: impl Fn(Cell) -> bool) -> Mesh {
+pub(super) fn liquid_mesh(
+    world: &FluidWorld,
+    kind: Liquid,
+    loaded: impl Fn(Cell) -> bool,
+    smooth_surface: bool,
+) -> Mesh {
     // One connected volume at terrain-front depth. A detached foreground sheet
     // creates a second silhouette under perspective and must not cover the world.
     let front = crate::systems::actor_depth::WATER_FRONT;
@@ -233,9 +217,52 @@ pub(super) fn liquid_mesh(world: &FluidWorld, kind: Liquid, loaded: impl Fn(Cell
         bottoms.entry(key(b)).or_default().push((l, r));
         tops.entry(key(t)).or_default().push((l, r));
     }
+    // Lower or raise the two corners of a shared, open pool surface to
+    // the same height. Its front and cap share those vertices visually.
+    // Vertical falls, bank contacts and covered cells retain their geometry.
+    let mut joined_heights = HashMap::new();
+    if smooth_surface {
+        for &(l, r, b, t) in &rects {
+            if r - l != 64. {
+                continue;
+            }
+            let covered = |x: f32, y: f32| {
+                bottoms
+                    .get(&key(y))
+                    .is_some_and(|spans| spans.iter().any(|&(a, z)| x > a && x < z))
+            };
+            if covered(r - 0.1, t) {
+                continue;
+            }
+            let Some(neighbors) = lefts.get(&key(r)) else {
+                continue;
+            };
+            for &(other_bottom, other_top) in neighbors {
+                if b != other_bottom || t == other_top || covered(r + 0.1, other_top) {
+                    continue;
+                }
+                let at = (
+                    ((r + 32.) / 64.).round() as i32,
+                    ((b + 32.) / 64.).round() as i32,
+                );
+                if !world.supported.contains(&at) || world.falling.contains_key(&at) {
+                    continue;
+                }
+                let shared = (t + other_top) * 0.5;
+                joined_heights.insert((key(r), key(t)), shared);
+                joined_heights.insert((key(r), key(other_top)), shared);
+            }
+        }
+    }
     let mut quad = |v: [[f32; 3]; 4], n: [f32; 3]| {
         let base = positions.len() as u32;
-        positions.extend(v);
+        positions.extend(v.map(|[x, y, z]| {
+            [
+                x,
+                joined_heights.get(&(key(x), key(y))).copied().unwrap_or(y),
+                z,
+            ]
+        }));
         normals.extend([n; 4]);
         uvs.extend([[0., 1.], [1., 1.], [1., 0.], [0., 0.]]);
         indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
@@ -314,18 +341,55 @@ pub(super) fn steam_mesh(world: &FluidWorld) -> Mesh {
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
         .with_inserted_indices(bevy::mesh::Indices::U32(indices))
 }
+// Empty liquid regions have no render entity. Avoid submitting an empty
+// vertex stream to Bevy's allocator on startup or after the last tile dries.
+impl VisualAssets {
+    fn update(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, i: usize, next: Mesh) {
+        if next.count_vertices() == 0 {
+            if let Some((entity, _)) = self.active[i].take() {
+                commands.entity(entity).try_despawn();
+            }
+            return;
+        }
+        if let Some((_, handle)) = &self.active[i]
+            && let Some(mut mesh) = meshes.get_mut(handle)
+        {
+            *mesh = next;
+            return;
+        }
+        let mesh = meshes.add(next);
+        let mut visual = commands.spawn((
+            Mesh3d(mesh.clone()),
+            MeshMaterial3d(self.materials[i].clone()),
+            Transform::IDENTITY,
+            bevy::camera::visibility::NoFrustumCulling,
+        ));
+        // The shadow pass cannot see the custom alpha mask.
+        if i != 1 {
+            visual.insert(bevy::light::NotShadowCaster);
+        }
+        self.active[i] = Some((visual.id(), mesh));
+    }
+}
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render(
+    mut commands: Commands,
     settings: Option<Res<crate::resources::graphics_settings::GraphicsSettings>>,
     world: Res<FluidWorld>,
     revision: Res<FluidRenderRevision>,
     loaded: Res<LoadedChunks>,
-    assets: Res<VisualAssets>,
+    mut assets: ResMut<VisualAssets>,
     time: Res<Time>,
     mut materials: ResMut<Assets<FluidMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
+    let ascii = settings.as_ref().is_some_and(|s| s.ascii_mode);
     for handle in &assets.materials {
         if let Some(mut material) = materials.get_mut(handle) {
+            material.effect.w = settings
+                .as_ref()
+                .filter(|s| s.ascii_mode)
+                .map_or(0.0, |s| [0.72, 1.0, 1.45][s.ascii_density.min(2) as usize]);
             material.effect.x = if settings.as_ref().is_none_or(|s| s.liquid_animation) {
                 time.elapsed_secs()
             } else {
@@ -333,27 +397,24 @@ pub(super) fn render(
             };
         }
     }
-    if !revision.is_changed() && !loaded.is_changed() {
+    if !revision.is_changed()
+        && !loaded.is_changed()
+        && !settings.as_ref().is_some_and(|s| s.is_changed())
+    {
         return;
     }
-    if let Some(mut mesh) = meshes.get_mut(&assets.meshes[2]) {
-        let next = steam_mesh(&world);
-        // Avoid resubmitting an unchanged empty mesh (and allocator warnings) every frame.
-        if mesh.count_vertices() != 0 || next.count_vertices() != 0 {
-            *mesh = next;
-        }
-    }
+    assets.update(&mut commands, &mut meshes, 2, steam_mesh(&world));
     let is_loaded = |p: Cell| {
         let c = chunk(p);
         loaded.is_loaded(c.0, c.1)
     };
     for (i, kind) in [Liquid::Water, Liquid::Lava].into_iter().enumerate() {
-        if let Some(mut mesh) = meshes.get_mut(&assets.meshes[i]) {
-            let next = liquid_mesh(&world, kind, is_loaded);
-            if mesh.count_vertices() != 0 || next.count_vertices() != 0 {
-                *mesh = next;
-            }
-        }
+        assets.update(
+            &mut commands,
+            &mut meshes,
+            i,
+            liquid_mesh(&world, kind, is_loaded, ascii),
+        );
     }
 }
 

@@ -14,6 +14,7 @@ use crate::{
 };
 use avian3d::prelude::*;
 use bevy::{camera::visibility::RenderLayers, prelude::*};
+#[cfg(feature = "probes")]
 pub(crate) mod probe;
 pub(crate) mod sim;
 mod visuals;

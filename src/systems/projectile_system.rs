@@ -69,7 +69,7 @@ fn update_arrow_lifetime(
 
         if arrow.lifetime.is_finished() {
             info!("ARROW DESPAWNED BY LIFETIME: entity={:?}", entity);
-            commands.entity(entity).despawn();
+            commands.entity(entity).try_despawn();
         }
     }
 }
@@ -84,26 +84,10 @@ fn update_stuck_arrows(
     for (arrow_entity, mut stuck) in stuck_query.iter_mut() {
         stuck.despawn_timer.tick(time.delta());
 
-        if stuck.despawn_timer.is_finished() {
-            // Timer expired - despawn the stuck arrow
-            commands.queue(move |world: &mut World| {
-                if let Ok(entity) = world.get_entity_mut(arrow_entity) {
-                    entity.despawn();
-                }
-            });
-            continue;
+        // The parent may also be removed this frame. Its children go with it.
+        if stuck.despawn_timer.is_finished() || entity_query.get(stuck.stuck_to_entity).is_err() {
+            commands.entity(arrow_entity).try_despawn();
         }
-
-        // Check if the entity still exists
-        if entity_query.get(stuck.stuck_to_entity).is_err() {
-            // Entity doesn't exist anymore (died/despawned) - despawn arrow
-            commands.queue(move |world: &mut World| {
-                if let Ok(entity) = world.get_entity_mut(arrow_entity) {
-                    entity.despawn();
-                }
-            });
-        }
-        // Arrow position is now automatically updated by Bevy's transform hierarchy (it's a child)
     }
 }
 
@@ -164,7 +148,15 @@ fn lodge_arrow(
         let Ok(mut entity) = world.get_entity_mut(arrow) else {
             return;
         };
-        entity.remove::<(LinearVelocity, RigidBody, Collider, Sensor, AngularVelocity)>();
+        entity.remove::<(
+            LinearVelocity,
+            RigidBody,
+            Collider,
+            Sensor,
+            AngularVelocity,
+            AngularInertia,
+            Mass,
+        )>();
         entity.insert((
             ChildOf(target),
             local,
@@ -588,7 +580,7 @@ fn update_fireball_lifetime(
         fireball.lifetime.tick(time.delta());
 
         if fireball.lifetime.is_finished() {
-            commands.entity(entity).despawn();
+            commands.entity(entity).try_despawn();
         }
     }
 }
@@ -655,7 +647,6 @@ fn spawn_fireball_explosion(
 #[allow(clippy::too_many_arguments)] // Bevy system parameters
 fn check_fireball_collisions(
     mut heat: MessageWriter<super::dragon_flyover::TerrainHeat>,
-    mut destroyed: MessageWriter<crate::events::block_events::BlockDestroyed>,
     mut broken: Local<std::collections::HashSet<Entity>>,
     fluids: Res<super::fluids::FluidWorld>,
     mut commands: Commands,
@@ -770,7 +761,6 @@ fn check_fireball_collisions(
                 if fireball_pos.distance(block_transform.translation) < FIREBALL_EXPLOSION_RADIUS {
                     crate::plugins::gameplay_plugin::break_block(
                         &mut commands,
-                        &mut destroyed,
                         &mut broken,
                         entity,
                         *kind,
@@ -846,7 +836,7 @@ fn check_fireball_collisions(
                 }
             }
 
-            commands.entity(fireball_entity).despawn();
+            commands.entity(fireball_entity).try_despawn();
             info!("🔥 Fireball exploded in area!");
         }
     }

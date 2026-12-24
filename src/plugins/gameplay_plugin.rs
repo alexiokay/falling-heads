@@ -56,6 +56,7 @@ pub struct GameplayPlugin;
 
 impl Plugin for GameplayPlugin {
     fn build(&self, app: &mut App) {
+        crate::systems::vistas::install(app);
         app.add_message::<BlockDamaged>()
             .add_message::<crate::events::block_events::HeadHitBlock>()
             .add_message::<crate::events::block_events::BonusDrop>()
@@ -166,6 +167,7 @@ fn spawn_hero(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut spawned: ResMut<EntitiesSpawned>,
+    start: Option<Res<crate::systems::progression::expedition::StartingXp>>,
 ) {
     spawned.0 = true;
     let material = materials.add(StandardMaterial {
@@ -185,7 +187,7 @@ fn spawn_hero(
         },
         Health::new(3),
         Buffable,
-        crate::components::experience::Experience::default(), // Start at level 1 with 0 XP
+        start.as_deref().map(|saved| saved.0).unwrap_or_default(),
         avian_physics::character(), // Avian physics: RigidBody, Collider, LinearVelocity, etc.
         SpriteBundle3d::new(
             meshes.add(Rectangle::new(HERO_SIZE, HERO_SIZE)),
@@ -303,7 +305,6 @@ fn hero_movement(
 pub(crate) fn handle_block_damage(
     mut commands: Commands,
     mut damage_events: MessageReader<BlockDamaged>,
-    mut destroy_events: MessageWriter<BlockDestroyed>,
     mut block_query: Query<(
         &mut Block,
         &BlockType,
@@ -325,17 +326,30 @@ pub(crate) fn handle_block_damage(
 
             if block.health == 0 {
                 // Block destroyed!
-                destroy_events.write(BlockDestroyed {
-                    tile: tile.copied(),
-                    entity: event.entity,
-                    block_type: *block_type,
-                    position: transform.translation,
-                });
-                commands.entity(event.entity).despawn(); // Despawn children too (damage overlays, borders)
-                info!("Block destroyed at {:?}", transform.translation);
+                remove_block_once(
+                    &mut commands,
+                    BlockDestroyed {
+                        tile: tile.copied(),
+                        entity: event.entity,
+                        block_type: *block_type,
+                        position: transform.translation,
+                    },
+                );
             }
         }
     }
+}
+
+/// Mining and several powers can all see the same block before the deferred
+/// commands run. Only the command that actually removes it may award the drop.
+/// The entity generation check also protects a newly loaded block at that index.
+fn remove_block_once(commands: &mut Commands, event: BlockDestroyed) {
+    commands.queue(move |world: &mut World| {
+        if world.get::<Block>(event.entity).is_some() {
+            world.despawn(event.entity);
+            world.write_message(event);
+        }
+    });
 }
 
 /// Break a block outside the damage path (explosions, beams, thunder). Sends the
@@ -343,7 +357,6 @@ pub(crate) fn handle_block_damage(
 /// happen. `broken` stops overlapping blasts destroying one block twice.
 pub(crate) fn break_block(
     commands: &mut Commands,
-    destroyed: &mut MessageWriter<BlockDestroyed>,
     broken: &mut std::collections::HashSet<Entity>,
     entity: Entity,
     block_type: BlockType,
@@ -353,13 +366,15 @@ pub(crate) fn break_block(
     if !broken.insert(entity) {
         return;
     }
-    destroyed.write(BlockDestroyed {
-        tile,
-        entity,
-        block_type,
-        position,
-    });
-    commands.entity(entity).try_despawn();
+    remove_block_once(
+        commands,
+        BlockDestroyed {
+            tile,
+            entity,
+            block_type,
+            position,
+        },
+    );
 }
 
 fn update_block_visuals(
@@ -396,11 +411,10 @@ fn spawn_resources_from_destroyed_blocks(
     mut drop_materials: Local<std::collections::HashMap<ResourceType, Handle<StandardMaterial>>>,
     mut drop_mesh: Local<Option<Handle<Mesh>>>,
 ) {
-    let drops: Vec<(BlockType, Vec3)> = destroy_events
+    let drops = destroy_events
         .read()
         .map(|e| (e.block_type, e.position))
-        .chain(bonus_drops.read().map(|b| (b.block_type, b.position)))
-        .collect();
+        .chain(bonus_drops.read().map(|b| (b.block_type, b.position)));
     for (block_type, position) in drops {
         let (resource_type, texture) = match block_type {
             BlockType::Coal => (ResourceType::Coal, resource_textures.coal.clone()),
@@ -463,39 +477,34 @@ fn collect_resources(
     hero_query: Query<&Transform, With<Hero>>,
     resource_query: Query<(Entity, &Transform, &Resource)>,
     mut inventory: ResMut<Inventory>,
+    book: Option<Res<crate::systems::progression::expedition::Book>>,
     mut collect_events: MessageWriter<ResourceCollected>,
 ) {
     let Ok(hero_transform) = hero_query.single() else {
         return;
     };
 
-    // Collection range = (hero_half + resource_half) for overlap detection
-    let collection_range = (HERO_SIZE / 2.0) + (RESOURCE_SIZE / 2.0); // 32.0 + 16.0 = 48.0
-
+    let reach = (HERO_SIZE + RESOURCE_SIZE) * 0.5 + book.as_ref().map_or(0., |b| b.reach_bonus());
+    let hero_pos = hero_transform.translation.xy();
     for (entity, resource_transform, resource) in resource_query.iter() {
-        // Use 2D distance (ignore Z-depth) since hero is at Z=10 and resources at Z=5
-        let hero_pos = hero_transform.translation.xy();
-        let resource_pos = resource_transform.translation.xy();
-        let distance = hero_pos.distance(resource_pos);
-
-        if distance < collection_range {
-            // Collect resource
-            match resource.resource_type {
-                ResourceType::Coal => inventory.coal += 1,
-                ResourceType::Iron => inventory.iron += 1,
-                ResourceType::Gold => inventory.gold += 1,
-                ResourceType::Diamond => inventory.diamond += 1,
-                ResourceType::Emerald => inventory.emerald += 1,
-                ResourceType::Redstone => inventory.redstone += 1,
-                ResourceType::Netherite => inventory.netherite += 1,
-            }
+        if hero_pos.distance_squared(resource_transform.translation.xy()) < reach * reach {
+            let count = match resource.resource_type {
+                ResourceType::Coal => &mut inventory.coal,
+                ResourceType::Iron => &mut inventory.iron,
+                ResourceType::Gold => &mut inventory.gold,
+                ResourceType::Diamond => &mut inventory.diamond,
+                ResourceType::Emerald => &mut inventory.emerald,
+                ResourceType::Redstone => &mut inventory.redstone,
+                ResourceType::Netherite => &mut inventory.netherite,
+            };
+            *count = count.saturating_add(1);
 
             collect_events.write(ResourceCollected {
                 resource_type: resource.resource_type,
                 amount: 1,
             });
 
-            commands.entity(entity).despawn();
+            commands.entity(entity).try_despawn();
         }
     }
 }
@@ -685,7 +694,7 @@ fn update_speed_modifiers(
         modifier.duration.tick(time.delta());
 
         if modifier.duration.is_finished() {
-            commands.entity(entity).remove::<SpeedModifier>();
+            commands.entity(entity).try_remove::<SpeedModifier>();
             info!("Speed modifier expired");
         }
     }
@@ -787,6 +796,52 @@ mod species_visual_regression {
 mod surface_control_tests {
     use super::*;
     use crate::components::surface_grip::SurfaceGrip;
+
+    #[test]
+    fn simultaneous_mining_and_independent_powers_award_one_block() {
+        let mut world = World::new();
+        world.init_resource::<Messages<BlockDamaged>>();
+        world.init_resource::<Messages<BlockDestroyed>>();
+        let block = world
+            .spawn((
+                Block {
+                    health: 1,
+                    max_health: 1,
+                },
+                BlockType::Gold,
+                Transform::IDENTITY,
+            ))
+            .id();
+        let child = world.spawn(ChildOf(block)).id();
+        world.write_message(BlockDamaged {
+            entity: block,
+            damage: 1,
+            remaining_health: 0,
+        });
+        let mut schedule = Schedule::default();
+        let effects = move |mut commands: Commands| {
+            for _ in 0..2 {
+                break_block(
+                    &mut commands,
+                    &mut std::collections::HashSet::new(),
+                    block,
+                    BlockType::Gold,
+                    Vec3::ZERO,
+                    None,
+                );
+            }
+        };
+        schedule.add_systems((effects, handle_block_damage));
+        schedule.run(&mut world);
+        assert!(world.get_entity(block).is_err());
+        assert!(world.get_entity(child).is_err());
+        let messages = world.resource::<Messages<BlockDestroyed>>();
+        assert_eq!(messages.len(), 1);
+        let destroyed = messages.iter_current_update_messages().next().unwrap();
+        assert_eq!(destroyed.entity, block);
+        assert_eq!(destroyed.block_type, BlockType::Gold);
+    }
+
     #[test]
     fn player_can_counter_steer_but_snow_and_ice_preserve_more_momentum() {
         for (grip, expected) in [

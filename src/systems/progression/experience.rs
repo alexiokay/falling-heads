@@ -15,7 +15,7 @@ impl Plugin for ExperiencePlugin {
         app.add_message::<XpGained>()
             .add_message::<LevelUp>()
             .add_systems(
-                Update,
+                PostUpdate,
                 (
                     award_xp_for_mob_kills,
                     award_xp_for_resources,
@@ -23,6 +23,7 @@ impl Plugin for ExperiencePlugin {
                     apply_xp_gains,
                     update_xp_bar_ui,
                 )
+                    .chain()
                     .run_if(in_state(crate::states::InGame)),
             );
 
@@ -111,7 +112,7 @@ fn award_xp_for_blocks(
 }
 
 /// Apply XP gains to hero and check for level ups
-fn apply_xp_gains(
+pub(crate) fn apply_xp_gains(
     mut xp_events: MessageReader<XpGained>,
     mut hero_query: Query<&mut Experience, With<Hero>>,
     mut level_up_events: MessageWriter<LevelUp>,
@@ -132,11 +133,14 @@ fn apply_xp_gains(
 
 /// Update XP bar UI to show current progress
 fn update_xp_bar_ui(
-    hero_query: Query<&Experience, With<Hero>>,
+    hero_query: Query<Ref<Experience>, With<Hero>>,
     mut progress_query: Query<&mut Node, With<XpBarProgress>>,
     mut level_text_query: Query<&mut Text, With<LevelText>>,
 ) {
     if let Ok(experience) = hero_query.single() {
+        if !experience.is_changed() && level_text_query.iter().all(|text| !text.0.is_empty()) {
+            return;
+        }
         // Update progress bar width
         if let Ok(mut node) = progress_query.single_mut() {
             let progress = experience.get_progress();
@@ -146,7 +150,7 @@ fn update_xp_bar_ui(
         // Update level text
         if let Ok(mut text) = level_text_query.single_mut() {
             text.0 = format!(
-                "Level {} ({}/{})",
+                "LV {}   {} / {} XP",
                 experience.level, experience.current_xp, experience.xp_to_next_level
             );
         }

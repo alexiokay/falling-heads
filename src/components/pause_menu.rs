@@ -11,3 +11,6 @@ pub struct SettingsButton;
 
 #[derive(Component)]
 pub struct QuitButton;
+
+#[derive(Component)]
+pub struct FerryButton;

@@ -1,0 +1,9 @@
+{
+  "name":"falling-heads-field-notes",
+  "description":"Regenerate the original Field Notes pixel art and proof sheets.",
+  "private":true,
+  "type":"module",
+  "engines":{"node":">=22.15"},
+  "scripts":{"draw":"node draw.mjs","test":"node --test verify.test.mjs guide.test.mjs"},
+  "devDependencies":{"sharp":"0.35.6"}
+}

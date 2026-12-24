@@ -11,6 +11,7 @@ pub mod ui;
 pub mod weather;
 
 // Core systems
+pub(crate) mod ascii_mode;
 pub mod atlas_generator;
 pub mod background_system;
 pub mod biome_music_system;
@@ -23,12 +24,14 @@ pub mod enemy_ai_system;
 pub mod entity_spawn;
 pub mod health_system;
 pub mod lootbox_system;
+pub mod low_water_ferry;
 pub mod pause_menu_system;
 pub mod performance_diagnostics;
 pub mod projectile_system;
 pub mod random_events;
 pub mod randombox_system;
 pub mod settings_menu_system;
+pub(crate) mod vistas;
 pub mod world_generation;
 
 pub mod biome_teleport;
@@ -53,6 +56,7 @@ pub mod graphics;
 pub mod dragon_flyover;
 
 pub mod native_gpu;
+pub mod neural_rendering;
 
 pub mod biome_encounters;
 pub mod biome_mist;

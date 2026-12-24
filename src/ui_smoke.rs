@@ -9,17 +9,27 @@ use bevy::{
     prelude::*,
     render::view::screenshot::{Screenshot, save_to_disk},
 };
+mod field_review;
 pub struct UiSmokePlugin;
 #[derive(Resource, Default)]
 struct Probe {
     step: usize,
     since: f64,
+    paused_at: f32,
     location: Option<Location>,
 }
 impl Plugin for UiSmokePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Probe>()
-            .add_systems(PreUpdate, probe.after(bevy::input::InputSystems));
+        app.init_resource::<Probe>();
+        if std::env::args().any(|a| a == "--field-review") {
+            app.insert_resource(crate::resources::world_seed::WorldSeed::new(921))
+                .add_systems(
+                    PreUpdate,
+                    field_review::review.after(bevy::input::InputSystems),
+                );
+        } else {
+            app.add_systems(PreUpdate, probe.after(bevy::input::InputSystems));
+        }
     }
 }
 fn key(world: &mut World, key: KeyCode) {
@@ -96,7 +106,7 @@ fn probe(world: &mut World) {
                 .observe(save_to_disk("falling-heads-ui-long-pause.png"));
             hover::<ResumeButton>(world);
         }
-        3 | 7 | 11 | 14 | 17 | 20 | 23 => {
+        3 | 7 | 11 | 14 | 17 | 20 | 23 | 26 => {
             let location = world.resource::<Probe>().location.clone().unwrap();
             world.write_message(PointerInput::new(
                 PointerId::Mouse,
@@ -104,7 +114,7 @@ fn probe(world: &mut World) {
                 PointerAction::Press(PointerButton::Primary),
             ));
         }
-        4 | 8 | 12 | 15 | 18 | 21 | 24 => {
+        4 | 8 | 12 | 15 | 18 | 21 | 24 | 27 => {
             let location = world.resource::<Probe>().location.clone().unwrap();
             world.write_message(PointerInput::new(
                 PointerId::Mouse,
@@ -166,6 +176,22 @@ fn probe(world: &mut World) {
             world
                 .spawn(Screenshot::primary_window())
                 .observe(save_to_disk("falling-heads-ui-graphics.png"));
+            let button = world
+                .query::<(&Text, &ChildOf)>()
+                .iter(world)
+                .find(|(text, _)| text.as_str() == "ASCII mode: OFF")
+                .expect("Graphics page should contain the ASCII toggle")
+                .1
+                .parent();
+            world.entity_mut(button).insert(AsciiTarget);
+            hover::<AsciiTarget>(world);
+        }
+        19 => {
+            assert!(
+                world
+                    .resource::<crate::resources::graphics_settings::GraphicsSettings>()
+                    .ascii_mode
+            );
             let tab = world
                 .query::<(Entity, &SettingsTab)>()
                 .iter(world)
@@ -175,19 +201,19 @@ fn probe(world: &mut World) {
             world.entity_mut(tab).insert(GeneralTarget);
             hover::<GeneralTarget>(world);
         }
-        19 => {
+        22 => {
             assert!(world.resource::<SettingsNavigation>().0 == SettingsPage::General);
             hover::<DevModeToggleButton>(world);
         }
-        22 => {
+        25 => {
             assert!(!world.resource::<GameSettings>().dev_mode);
             hover::<BackToMenuButton>(world);
         }
-        25 => {
+        28 => {
             state(world, GameState::Paused);
             key(world, KeyCode::Escape);
         }
-        26 => {
+        29 => {
             state(world, GameState::Playing);
             assert_eq!(
                 world
@@ -197,6 +223,21 @@ fn probe(world: &mut World) {
                     .display,
                 Display::None
             );
+            world
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk("falling-heads-ui-ascii.png"));
+        }
+        30 => {
+            world
+                .resource_mut::<crate::resources::graphics_settings::GraphicsSettings>()
+                .ascii_mode = false;
+        }
+        31 => {
+            world
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk("falling-heads-ui-ascii-off.png"));
+        }
+        32 => {
             eprintln!(
                 "UI SMOKE PASSED: pause, resize, Escape, Resume, Tab, weather, Settings, Graphics/General navigation, dev toggle, Back"
             );
@@ -210,6 +251,8 @@ fn probe(world: &mut World) {
 }
 #[derive(Component)]
 struct RainTarget;
+#[derive(Component)]
+struct AsciiTarget;
 
 fn damage_gallery(world: &mut World) {
     use crate::{

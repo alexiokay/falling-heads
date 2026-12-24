@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Karta wyprawy · Falling Heads</title>
+<link rel="icon" href="../../assets/packs/field-notes/icon/falling-heads.ico">
+<link href="karta.css" rel="stylesheet">
+<script defer src="plan.js"></script>
+<script defer src="karta.js"></script>
+</head>
+<body>
+<header>
+ <a href="index.html"><img src="../../assets/almanac/journal.png" alt=""> Falling Heads</a>
+ <a href="index.html">← Galeria</a>
+ <button id="print" type="button">Drukuj kartę</button>
+</header>
+<main>
+ <div class="mast">
+  <div>
+   <div class="cap">Field Notes <span>✦</span> <span id="sheet">01 / 02</span></div>
+   <h1 id="page-title">Karta wyprawy</h1>
+   <p id="subtitle">Skróty, ekwipunek i towarzysze na pierwszą wyprawę.</p>
+  </div>
+  <div class="view"><img id="scene" src="../../assets/almanac/plains.png" alt=""></div>
+ </div>
+ <nav aria-label="Karty pomocy">
+  <a id="tab-guide" href="#wyprawa" aria-current="page"><img src="../../assets/almanac/seal.png" alt="">Wyprawa</a>
+  <a id="tab-powers" href="#moce"><img src="../../assets/almanac/chat.png" alt="">Moce widzów</a>
+ </nav>
+ <noscript>Włącz JavaScript, aby skorzystać z planera i wyszukiwarki mocy.</noscript>
+ <div id="guide">
+  <div class="top">
+   <section aria-labelledby="flight">
+    <h2 id="flight"><img src="../../assets/almanac/dive.png" alt="">W locie</h2>
+    <dl>
+     <div><dt>A / D</dt><dd>Wybierz kierunek odbicia</dd></div>
+     <div><dt>Shift</dt><dd>Pikuj w pierwszy blok</dd></div>
+     <div><dt>W / S</dt><dd>Zmień głębokość w wodzie</dd></div>
+     <div><dt>Spacja</dt><dd>Wypłyń na powierzchnię</dd></div>
+     <div><dt>C</dt><dd>Zmień styl odbicia</dd></div>
+     <div><dt>E</dt><dd>Skorzystaj z portalu</dd></div>
+     <div><dt>B</dt><dd>Otwórz warsztat</dd></div>
+     <div><dt>J</dt><dd>Atlas • powrót za 2 szt. węgla</dd></div>
+     <div><dt>K / L</dt><dd>Towarzysze / biegi</dd></div>
+     <div><dt>H</dt><dd>Wypróbuj moce widzów</dd></div>
+     <div><dt>F2</dt><dd>Przełącz pasek ekwipunku</dd></div>
+     <div><dt>F5</dt><dd>Zapisz postęp wyprawy</dd></div>
+     <div><dt>Esc</dt><dd>Pauza i ustawienia</dd></div>
+    </dl>
+   </section>
+   <section class="shop" aria-labelledby="gear-title">
+    <h2 id="gear-title"><img src="../../assets/almanac/basket.png" alt="">Zaplanuj ulepszenia</h2>
+    <p class="helper">Podaj obecne i docelowe poziomy. Planer działa osobno i nie zmienia zapisu gry.</p>
+    <div class="presets" role="group" aria-label="Przykładowe cele">
+     <button type="button" value="starter" aria-pressed="true">Na start</button>
+     <button type="button" value="races" aria-pressed="false">Biegi</button>
+     <button type="button" value="all" aria-pressed="false">Maksimum</button>
+    </div>
+    <div class="gear-row labels" aria-hidden="true"><span>Wyposażenie</span><span>Mam</span><span>Cel</span></div>
+    <div id="gear"></div>
+    <div class="supplies" role="status" aria-atomic="true">
+     <div class="total"><img src="../../assets/almanac/seal.png" alt=""><span>Pieczęcie</span><b id="seals">1</b></div>
+     <div class="total"><span>Żelazo</span><b id="iron">0</b></div>
+     <div class="total"><span>Złoto</span><b id="gold">0</b></div>
+     <p id="cost-tip"></p>
+    </div>
+    <p class="costs"><strong>Koszt kolejnego poziomu</strong><br>I • 1 pieczęć &nbsp; II • 2 pieczęcie i 2 szt. żelaza &nbsp; III • 3 pieczęcie, 4 szt. żelaza i 2 szt. złota</p>
+   </section>
+  </div>
+  <section class="friends" aria-labelledby="crew-title">
+   <h2 id="crew-title">Z kim lecisz?</h2>
+   <p>Wybierz jednego przyjaciela klawiszem <b>K</b>. Zmiana odblokowanego towarzysza jest bezpłatna.</p>
+   <ul>
+    <li><div><img src="../../assets/almanac/friend-0-0.png" alt=""><div><h3>Pip</h3><span>2 × Redstone</span></div></div><p>+10 XP za każdego pokonanego wroga.</p></li>
+    <li><div><img src="../../assets/almanac/friend-1-0.png" alt=""><div><h3>Clover</h3><span>1 × Emerald</span></div></div><p>Jeden owoc za każde sześć zebranych rud.</p></li>
+    <li><div><img src="../../assets/almanac/friend-2-2.png" alt=""><div><h3>Glint</h3><span>1 × Diamond</span></div></div><p>Udane pikowanie skraca odnowienie o sekundę.</p></li>
+    <li><div><img src="../../assets/almanac/friend-3-1.png" alt=""><div><h3>Dusk</h3><span>1 × Netherite</span></div></div><p>Sztuka złota za cztery udane pikowania.</p></li>
+   </ul>
+  </section>
+  <section class="runs" aria-labelledby="races-title">
+   <div>
+    <h2 id="races-title"><img src="../../assets/almanac/beacon-1.png" alt="">Biegi z lampionami</h2>
+    <p>Przetnij złoty lampion w locie. Przy niebieskim pikuj z <b>Shift</b>. Pauza zatrzymuje zegar biegu.</p>
+   </div>
+   <div class="race"><h3>Meadow</h3><p>6 lampionów w 60 s</p><b>90 XP + 1 pieczęć</b></div>
+   <div class="race"><h3>Tempest</h3><p>10 lampionów w 45 s</p><b>180 XP + 2 pieczęcie</b></div>
+  </section>
+  <p class="after">Za drewno i dwa włókna zrobisz w warsztacie koszyk z czterema owocami. Włącz <b>Feed crew</b>, żeby leczyć rannych mieszkańców w promieniu ośmiu pól.</p>
+ </div>
+ <div id="powers" hidden>
+  <section class="lookup" aria-label="Znajdź polecenie">
+   <label for="query">Szukaj po nazwie lub działaniu</label>
+   <div class="search"><input type="search" id="query" placeholder="np. ruda albo !BOX" maxlength="70" autocomplete="off" spellcheck="false"><button id="reset" type="button">Wyczyść</button></div>
+   <div class="filter" role="group" aria-label="Strona w panelu H">
+    <button type="button" value="" aria-pressed="true">Wszystkie</button>
+    <button type="button" value="Chaos" aria-pressed="false">Chaos</button>
+    <button type="button" value="Crew" aria-pressed="false">Crew</button>
+    <button type="button" value="Travel" aria-pressed="false">Travel</button>
+   </div>
+   <p>Wybierz kod, aby go skopiować. Karta niczego nie wysyła. W grze sprawdzisz każdą moc i czas odnowienia pod <b>H</b>.</p>
+   <p id="found" role="status"></p>
+   <div id="copied" role="status" aria-atomic="true"></div>
+   <input id="manual" aria-label="Polecenie do skopiowania" readonly hidden>
+  </section>
+  <p id="print-filter"></p>
+  <div id="commands"></div>
+ </div>
+</main>
+<footer><span>Falling Heads · Field Notes</span><span id="foot">Uruchom grę skrótem „Falling Heads - Field Notes”.</span></footer>
+</body>
+</html>

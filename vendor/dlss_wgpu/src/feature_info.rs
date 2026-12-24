@@ -56,6 +56,11 @@ where
 
 fn get_shared_library_paths() -> Vec<Vec<wchar_t>> {
     let mut shared_library_paths = vec![];
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(directory) = exe.parent() {
+            shared_library_paths.push(os_str_to_wchar(directory.as_os_str()));
+        }
+    }
 
     // Set by build.rs
     let platform = env!("DLSS_SDK_PLATFORM");

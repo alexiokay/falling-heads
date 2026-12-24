@@ -149,24 +149,27 @@ impl PowerCooldowns {
 
 /// When each power may run again, in game seconds.
 #[derive(Resource, Default)]
-pub struct PowerReadyAt(HashMap<P, f32>);
+pub struct PowerReadyAt(HashMap<P, (f32, u32)>);
 
 impl PowerReadyAt {
-    /// Ok when the power may run now (and starts its cooldown); otherwise the
-    /// seconds left.
+    /// Display and enforcement use the same start time even after a shorter cooldown is selected.
+    pub fn remaining(&self, cooldowns: &PowerCooldowns, p: P, now: f32) -> f32 {
+        let Some(&(start, original)) = self.0.get(&p) else {
+            return 0.;
+        };
+        (start + cooldowns.get(p).min(original) as f32 - now).max(0.)
+    }
     pub fn try_use(&mut self, cooldowns: &PowerCooldowns, p: P, now: f32) -> Result<(), f32> {
+        let left = self.remaining(cooldowns, p, now);
+        if left > 0. {
+            return Err(left);
+        }
         let seconds = cooldowns.get(p);
         if seconds == 0 {
-            return Ok(());
+            self.0.remove(&p);
+        } else {
+            self.0.insert(p, (now, seconds));
         }
-        if let Some(&ready) = self.0.get(&p) {
-            // A shortened cooldown takes effect right away.
-            let ready = ready.min(now + seconds as f32);
-            if now < ready {
-                return Err(ready - now);
-            }
-        }
-        self.0.insert(p, now + seconds as f32);
         Ok(())
     }
 }
@@ -348,6 +351,17 @@ mod tests {
         assert_eq!(c.get(P::Bolt), 0);
     }
 
+    #[test]
+    fn shorter_cooldown_does_not_restart_the_countdown_every_frame() {
+        let mut c = PowerCooldowns::default();
+        let mut ready = PowerReadyAt::default();
+        c.set(P::Bolt, 300);
+        ready.try_use(&c, P::Bolt, 5.).unwrap();
+        c.set(P::Bolt, 10);
+        assert_eq!(ready.remaining(&c, P::Bolt, 8.), 7.);
+        assert_eq!(ready.try_use(&c, P::Bolt, 12.), Err(3.));
+        assert!(ready.try_use(&c, P::Bolt, 15.).is_ok());
+    }
     #[test]
     fn cooldown_blocks_the_same_power_only_until_it_ends() {
         let mut c = PowerCooldowns::default();

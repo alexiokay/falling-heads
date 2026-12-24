@@ -109,6 +109,7 @@ pub(super) struct TerrainDamageContext<'w, 's> {
     time: Res<'w, Time<Virtual>>,
     ice_age: Option<Res<'w, crate::systems::extra_powers::IceAge>>,
     hits: MessageWriter<'w, crate::events::block_events::HeadHitBlock>,
+    dive: Option<ResMut<'w, crate::systems::progression::expedition::Dive>>,
 }
 
 /// Actor/terrain collision uses authoritative positions and a swept local broad phase.
@@ -172,6 +173,7 @@ pub(super) fn check_all_entity_block_collisions(
         time,
         ice_age,
         mut hits,
+        mut dive,
     } = context;
     let current_time = time.elapsed_secs();
     let ice_age_on = ice_age.is_some_and(|ice| ice.active(current_time));
@@ -244,7 +246,13 @@ pub(super) fn check_all_entity_block_collisions(
         }
         let start = sweep_start(start, free, bounds);
         let mut resolved = terrain_motion::resolve_into(start, end, bounds, contacts);
-        if enemy.is_none() && tuning.as_ref().is_some_and(|t| t.break_through) {
+        if enemy.is_none()
+            && !shrunk
+            && tuning.as_ref().is_some_and(|t| t.break_through)
+            && !dive
+                .as_ref()
+                .is_some_and(|d| d.applies(entity, Vec2::Y, velocity.y))
+        {
             // Remove only actual reached, lethal contacts, then sweep again against
             // the remaining solids. A tougher block behind a fragile one still stops us.
             for _ in 0..candidates.len() {
@@ -488,9 +496,25 @@ pub(super) fn check_all_entity_block_collisions(
             }
             if enemy.is_none() {
                 // SHRINK: tiny heads bounce off without mining.
+                let diving = !shrunk
+                    && dive
+                        .as_ref()
+                        .is_some_and(|d| d.applies(entity, normal, incoming.y));
                 if !shrunk
-                    && block_cooldown.can_damage(block_entity, current_time, BLOCK_DAMAGE_COOLDOWN)
+                    && (diving
+                        || block_cooldown.can_damage(
+                            block_entity,
+                            current_time,
+                            BLOCK_DAMAGE_COOLDOWN,
+                        ))
                 {
+                    let bonus = if diving {
+                        dive.as_deref_mut().map_or(0, |d| {
+                            d.contact(entity, normal, incoming.y, resolved - Vec2::Y * half.y)
+                        })
+                    } else {
+                        0
+                    };
                     hits.write(crate::events::block_events::HeadHitBlock {
                         head: entity,
                         block: block_entity,
@@ -499,7 +523,7 @@ pub(super) fn check_all_entity_block_collisions(
                         entity: block_entity,
                         // Heavy heads hit harder when they land fast.
                         damage: if normal.y > 0. {
-                            style.landing_damage(incoming.y)
+                            style.landing_damage(incoming.y) + bonus
                         } else {
                             1
                         },

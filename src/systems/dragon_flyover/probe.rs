@@ -54,6 +54,7 @@ pub(crate) fn smoke_damaged(world: &mut World) {
     eprintln!("SMOKE reactive boss health and attack system passed");
 }
 
+#[cfg(feature = "probes")]
 pub(crate) fn smoke_turn(world: &mut World) {
     let hero = world
         .query_filtered::<&Transform, With<Hero>>()
@@ -74,6 +75,7 @@ pub(crate) fn smoke_turn(world: &mut World) {
     eprintln!("[DRAGON TURN] exercising full left-to-right transition");
 }
 
+#[cfg(feature = "probes")]
 pub(crate) fn smoke_verify_turn_depth(world: &mut World) {
     let mut parts = world.query::<(&DragonHitPart, &Mesh3d, &GlobalTransform)>();
     let meshes = world.resource::<Assets<Mesh>>();
@@ -102,6 +104,7 @@ pub(crate) fn smoke_verify_turn_depth(world: &mut World) {
     );
 }
 
+#[cfg(feature = "probes")]
 pub(crate) fn smoke_surface_gallery(world: &mut World) {
     let center = world
         .query_filtered::<&Transform, With<Hero>>()
@@ -151,6 +154,7 @@ pub(crate) fn smoke_surface_gallery(world: &mut World) {
     world.flush();
 }
 
+#[cfg(feature = "probes")]
 pub(crate) fn smoke_impact_gallery(world: &mut World) {
     let center = world
         .query_filtered::<&Transform, With<Hero>>()
@@ -226,6 +230,7 @@ pub(crate) fn smoke_impact_gallery(world: &mut World) {
     world.flush();
 }
 
+#[cfg(feature = "probes")]
 pub(crate) fn smoke_verify_impact(world: &mut World) {
     let t = world.resource::<Time<Real>>().elapsed_secs();
     let wall = world.resource::<FireGallery>().wall.clone();

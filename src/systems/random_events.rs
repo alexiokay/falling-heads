@@ -496,7 +496,7 @@ fn spawn_enemy(
             base_color: Color::WHITE,
             base_color_texture: Some(ghast_texture),
             unlit: true,
-            alpha_mode: AlphaMode::Blend,
+            alpha_mode: AlphaMode::Mask(0.35),
             ..default()
         });
 
@@ -546,7 +546,7 @@ fn spawn_enemy(
         base_color: Color::WHITE,
         base_color_texture: Some(texture.clone()),
         unlit: true,
-        alpha_mode: AlphaMode::Blend,
+        alpha_mode: AlphaMode::Mask(0.35),
         ..default()
     });
 

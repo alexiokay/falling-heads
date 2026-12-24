@@ -8,7 +8,7 @@ use crate::components::enemy::{Enemy, Flying, Health};
 use crate::components::hero::Hero;
 use crate::components::resource::Resource as Drop;
 use crate::components::villager::Villager;
-use crate::events::block_events::{BlockDamaged, BlockDestroyed};
+use crate::events::block_events::BlockDamaged;
 use crate::events::damage_events::EntityDamaged;
 use crate::events::power_events::PowerActivated;
 use crate::resources::command_queue::PowerCommandType as P;
@@ -69,6 +69,7 @@ struct Art {
     quad: Handle<Mesh>,
     cube: Handle<Mesh>,
     anvil: Handle<StandardMaterial>,
+    anvil_mesh: Handle<Mesh>,
     golem_face: Handle<Mesh>,
     golem: Handle<StandardMaterial>,
     bee_face: Handle<Mesh>,
@@ -104,6 +105,61 @@ fn face_quad(size: Vec2, uv: [f32; 4]) -> Mesh {
         Mesh::ATTRIBUTE_UV_0,
         vec![[u1, v0], [u0, v0], [u0, v1], [u1, v1]],
     )
+}
+
+// A continuous iron profile with a tapered horn, a broad heel, a waist and flared feet.
+fn anvil_mesh() -> Mesh {
+    use bevy::{asset::RenderAssetUsages, mesh::PrimitiveTopology};
+    // Cross-sections from the sole to the striking face (height, horn/heel X, half depth).
+    let bands = [
+        (-0.50, -0.36, 0.39, 0.30),
+        (-0.38, -0.36, 0.39, 0.30),
+        (-0.23, -0.17, 0.20, 0.17),
+        (0.03, -0.15, 0.19, 0.15),
+        (0.20, -0.28, 0.40, 0.23),
+        (0.31, -0.53, 0.43, 0.23),
+        (0.43, -0.70, 0.43, 0.23),
+        (0.49, -0.30, 0.43, 0.23),
+    ];
+    let rings: Vec<_> = bands
+        .map(|(y, left, right, z)| {
+            [
+                Vec3::new(left, y, z * 0.52),
+                Vec3::new(right, y, z),
+                Vec3::new(right, y, -z),
+                Vec3::new(left, y, -z * 0.52),
+            ]
+        })
+        .into();
+    let mut positions = Vec::new();
+    let mut uv = Vec::new();
+    let mut quad = |corners: [Vec3; 4], front: bool| {
+        for index in [0, 1, 2, 0, 2, 3] {
+            let v = corners[index];
+            positions.push(v.to_array());
+            uv.push(if front {
+                [(v.x + 0.70) / 1.13, 0.5 - v.y]
+            } else {
+                [(v.x + 0.70) / 1.13, 0.5 + v.z]
+            });
+        }
+    };
+    for pair in rings.windows(2) {
+        for a in 0..4 {
+            let b = (a + 1) % 4;
+            quad([pair[0][a], pair[0][b], pair[1][b], pair[1][a]], a % 2 == 0);
+        }
+    }
+    let base = rings[0];
+    quad([base[3], base[2], base[1], base[0]], false);
+    quad(*rings.last().unwrap(), false);
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+    .with_computed_flat_normals()
 }
 
 fn setup(
@@ -177,6 +233,7 @@ fn setup(
         quad: meshes.add(Rectangle::new(1.0, 1.0)),
         cube: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
         anvil,
+        anvil_mesh: meshes.add(anvil_mesh()),
         // Iron golem skin is 128 units square: head front at (8,8)-(16,18).
         golem_face: meshes.add(face_quad(
             Vec2::new(64.0, 80.0),
@@ -260,7 +317,7 @@ const DISK_TILT: f32 = 0.38;
 
 /// Short-lived visual: fades out, optionally drifting and spinning.
 #[derive(Component)]
-struct Fx {
+pub(super) struct Fx {
     life: f32,
     max: f32,
     velocity: Vec3,
@@ -904,8 +961,9 @@ fn start_spawned(
                             hit: HashSet::new(),
                             landed: None,
                         },
-                        Mesh3d(art.cube.clone()),
+                        Mesh3d(art.anvil_mesh.clone()),
                         MeshMaterial3d(art.anvil.clone()),
+                        super::ascii_mode::scenes::Symbol("anvil"),
                         Transform::from_translation(Vec3::new(at.x + dx, at.y + 650.0, 20.0))
                             .with_scale(Vec3::new(60.0, 44.0, 60.0)),
                     ));
@@ -996,7 +1054,6 @@ fn fall_anvils(
         (Entity, &Transform, &mut LinearVelocity, Has<Enemy>),
         (Actors, Without<Anvil>),
     >,
-    mut destroyed: MessageWriter<BlockDestroyed>,
     mut damage: MessageWriter<EntityDamaged>,
     mut broken: Local<HashSet<Entity>>,
 ) {
@@ -1028,7 +1085,6 @@ fn fall_anvils(
             if d.x < 62.0 && d.y < 54.0 {
                 crate::plugins::gameplay_plugin::break_block(
                     &mut commands,
-                    &mut destroyed,
                     &mut broken,
                     block,
                     *kind,
@@ -1658,7 +1714,6 @@ fn quake_pulses(
             Without<Flying>,
         ),
     >,
-    mut destroyed: MessageWriter<BlockDestroyed>,
     mut damaged: MessageWriter<BlockDamaged>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -1706,7 +1761,6 @@ fn quake_pulses(
             // Ores shake loose as drops.
             crate::plugins::gameplay_plugin::break_block(
                 &mut commands,
-                &mut destroyed,
                 &mut broken,
                 *block,
                 *kind,

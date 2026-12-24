@@ -1,3 +1,4 @@
+import super::ascii_effect::ink;
 import bevy_pbr::render::forward_io::VertexOutput;
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> effect:vec4<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var<uniform> tint:vec4<f32>;
@@ -29,5 +30,5 @@ fn density(p:vec2<f32>)->f32 {
  let ends=smoothstep(0.0,0.28,in.uv.x)*(1.0-smoothstep(0.72,1.0,in.uv.x));
  let boundary=smoothstep(0.0,0.34,in.uv.y)*(1.0-smoothstep(0.64,1.0,in.uv.y));
  let wisps=0.26+0.34*smoothstep(0.10,0.90,n);
- return vec4<f32>(mix(tint.xyz*0.90,tint.xyz,n),wisps*vertical*ends*boundary*effect.y*1.5);
+ return ink(vec4<f32>(mix(tint.xyz*0.90,tint.xyz,n),wisps*vertical*ends*boundary*effect.y*1.5), in.uv, vec2<f32>(22.0, 12.0), effect.x, 3u);
 }

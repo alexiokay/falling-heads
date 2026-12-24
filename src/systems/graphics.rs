@@ -27,6 +27,7 @@ pub struct GraphicsPlugin;
 impl Plugin for GraphicsPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(GraphicsSettings::load())
+            .add_plugins(super::ascii_mode::AsciiModePlugin)
             .init_resource::<KeepLit>()
             .add_plugins(MaterialPlugin::<FlameMaterial>::default())
             .add_systems(Startup, setup)
@@ -49,7 +50,7 @@ impl Plugin for GraphicsPlugin {
             )
             .add_systems(
                 Update,
-                (buttons, quality_slider).run_if(in_state(GameState::Settings)),
+                (buttons, quality_slider, scroll_graphics).run_if(in_state(GameState::Settings)),
             );
     }
 }
@@ -1181,6 +1182,7 @@ fn particles(
 fn settings_panel(
     mut commands: Commands,
     settings: Res<GraphicsSettings>,
+    neural: Option<Res<super::neural_rendering::NeuralStatus>>,
     pages: Query<(Entity, &crate::components::settings_menu::SettingsPageRoot)>,
 ) {
     let Some((page, _)) = pages
@@ -1202,7 +1204,17 @@ fn settings_panel(
             },
             Pickable::IGNORE,
         ));
-        for n in 0..14 {
+        for n in (0..14)
+            .chain([
+                crate::resources::graphics_settings::ASCII_MODE,
+                crate::resources::graphics_settings::ASCII_DENSITY,
+            ])
+            .chain(
+                (crate::resources::graphics_settings::NEURAL_MODE
+                    ..=crate::resources::graphics_settings::NEURAL_STYLE)
+                    .filter(|_| neural.as_ref().is_some_and(|s| s.available())),
+            )
+        {
             p.spawn((
                 GraphicsButton(n),
                 crate::components::settings_menu::SettingsControl,
@@ -1251,6 +1263,34 @@ fn label_color(settings: &GraphicsSettings, n: usize) -> Color {
         Color::WHITE
     }
 }
+fn scroll_graphics(
+    mut wheel: MessageReader<bevy::input::mouse::MouseWheel>,
+    mut pages: Query<(
+        &crate::components::settings_menu::SettingsPageRoot,
+        &Node,
+        &mut ScrollPosition,
+    )>,
+) {
+    use bevy::input::mouse::MouseScrollUnit;
+    let offset: f32 = wheel
+        .read()
+        .map(|event| match event.unit {
+            MouseScrollUnit::Line => event.y * 34.,
+            MouseScrollUnit::Pixel => event.y,
+        })
+        .sum();
+    if offset == 0. {
+        return;
+    }
+    for (page, node, mut scroll) in &mut pages {
+        if page.0 == crate::components::settings_menu::SettingsPage::Graphics
+            && node.display != Display::None
+        {
+            scroll.0.y = (scroll.0.y - offset).max(0.);
+        }
+    }
+}
+
 fn buttons(
     mut settings: ResMut<GraphicsSettings>,
     q: Query<(Entity, &PickingInteraction, &GraphicsButton), Changed<PickingInteraction>>,

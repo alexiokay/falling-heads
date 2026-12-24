@@ -195,6 +195,7 @@ pub(super) fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut fields: ResMut<Assets<PrisonField>>,
+    mut inks: ResMut<crate::systems::ascii_mode::scenes::SceneInks>,
     mut keep: ResMut<crate::systems::graphics::KeepLit>,
     server: Res<AssetServer>,
     textures: Option<Res<crate::resources::asset_handles::GameTextures>>,
@@ -230,7 +231,10 @@ pub(super) fn setup(
             .or_else(|| Some(server.load("textures/entities/villager.png"))),
         Color::WHITE,
     );
-    let stars = flat(Some(server.load("textures/prison/stars.png")), Color::WHITE);
+    let stars = flat(
+        Some(server.load("ascii-scenes/space-ordinary.png")),
+        Color::WHITE,
+    );
     let baton = flat(None, Color::srgb(0.12, 0.1, 0.1));
     let body = flat(None, Color::srgb(0.2, 0.2, 0.24));
     // Power-up sprites (pixel art, unlit so their colours stay true).
@@ -356,6 +360,7 @@ pub(super) fn setup(
         let mut ids = Vec::new();
         let art =
             crate::systems::block_rocket::RocketArt::new(&mut meshes, &mut mats, &server, &mut ids);
+        art.register_ascii(&mut inks);
         keep.0.extend(ids);
         art
     };
@@ -393,6 +398,42 @@ pub(super) fn setup(
     let field = |mode: f32| PrisonField {
         params: Vec4::new(0., 0., mode, 0.),
     };
+    for (mat, name) in [
+        (&bedrock, "prison-wall"),
+        (&debris, "prison-wall"),
+        (&backwall, "prison-inside"),
+        (&trapdoor, "prison-door"),
+        (&button, "switch-up"),
+        (&button_pressed, "switch-down"),
+        (&guard, "warden"),
+        (&captain, "captain"),
+        (&item_fuel, "prison-fuel"),
+        (&item_key, "prison-key"),
+        (&item_shield, "prison-shield"),
+        (&stars, "space"),
+        (&bolt, "rib"),
+        (&iron, "rib"),
+        (&pole, "rib"),
+        (&yoke, "rib"),
+        (&fin, "rib"),
+        (&truss, "rib"),
+        (&node, "rib"),
+        (&cable, "rib"),
+        (&baton, "rib"),
+        (&body, "rib"),
+        (&hull, "rib"),
+        (&copper, "coil"),
+        (&copper_dark, "coil"),
+        (&copper_hot, "live-coil"),
+        (&lamp_idle, "lamp"),
+        (&lamp_on, "lamp"),
+        (&pole_hot, "lamp"),
+        (&beacon, "lamp"),
+        (&solar, "solar"),
+        (&hazard, "hazard"),
+    ] {
+        inks.register(mat, name);
+    }
     commands.insert_resource(Art {
         cube: meshes.add(Cuboid::new(1., 1., 1.)),
         quad: meshes.add(Rectangle::new(1., 1.)),
@@ -948,22 +989,16 @@ pub(super) fn scene(w: &mut World, origin: Vec3, hero: Entity) {
         Transform::from_scale(Vec3::splat(EARTH_RADIUS * 1.05)),
         (),
     );
-    // Starfield far behind.
-    for x in -5..5 {
-        for y in -5..5 {
-            mesh(
-                w,
-                None,
-                &a.quad,
-                &a.stars,
-                Transform::from_translation(
-                    origin + Vec3::new(x as f32 * 1800. + 900., y as f32 * 1800. + 900., -4200.),
-                )
-                .with_scale(Vec3::splat(1800.)),
-                (),
-            );
-        }
-    }
+    // One continuous sky covers the original field of view, including the escape.
+    mesh(
+        w,
+        None,
+        &a.quad,
+        &a.stars,
+        Transform::from_translation(origin + Vec3::new(0., 0., -4200.))
+            .with_scale(Vec3::splat(18000.)),
+        (),
+    );
     let face = {
         let texture = w
             .get::<MeshMaterial3d<StandardMaterial>>(hero)

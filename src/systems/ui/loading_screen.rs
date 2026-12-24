@@ -20,7 +20,9 @@ pub struct LoadingScreenPlugin;
 impl Plugin for LoadingScreenPlugin {
     fn build(&self, app: &mut App) {
         // Test and probe runs take their own screenshots; keep them unchanged.
-        if !crate::resources::settings::persistence_enabled() {
+        if !crate::resources::settings::persistence_enabled()
+            && !std::env::args().any(|a| a == "--field-review")
+        {
             return;
         }
         app.add_systems(Startup, spawn_loading_screen)
@@ -29,22 +31,29 @@ impl Plugin for LoadingScreenPlugin {
 }
 
 /// Present while the loading screen is up: game sounds and music stay silent.
-#[derive(Resource)]
-pub struct LoadingActive;
+#[derive(Resource, Default)]
+pub struct LoadingActive {
+    /// The full panorama is ready. A probe may now sample a settled frame.
+    pub(crate) ready_at: Option<f32>,
+}
 
 #[derive(Component)]
 struct LoadingScreen;
 
 #[derive(Component)]
 struct LoadingText;
+#[derive(Component)]
+struct CoverLine;
+#[derive(Component)]
+struct CoverArt;
+#[derive(Component)]
+struct CoverTrack;
+#[derive(Component)]
+struct CoverProgress;
 
-#[derive(Default)]
-struct Progress {
-    ready_at: Option<f32>,
-}
-
-fn spawn_loading_screen(mut commands: Commands) {
-    commands.insert_resource(LoadingActive);
+fn spawn_loading_screen(mut commands: Commands, skin: Res<super::almanac::Skin>) {
+    use super::almanac::*;
+    commands.insert_resource(LoadingActive::default());
     commands
         .spawn((
             LoadingScreen,
@@ -58,26 +67,43 @@ fn spawn_loading_screen(mut commands: Commands) {
                 row_gap: Val::Px(14.0),
                 ..default()
             },
-            BackgroundColor(Color::srgb(0.035, 0.045, 0.06)),
+            BackgroundColor(INK),
             GlobalZIndex(1000),
         ))
         .with_children(|p| {
+            p.spawn((CoverLine, label("FALLING HEADS", &skin.title, 30., HONEY)));
+            p.spawn((CoverArt, picture(&skin.prints[1], 576., 144.)));
             p.spawn((
-                Text::new("FALLING HEADS"),
-                TextFont {
-                    font_size: FontSize::Px(52.0),
+                CoverTrack,
+                Node {
+                    width: px(576),
+                    height: px(8),
                     ..default()
                 },
-                TextColor(Color::srgb(0.55, 0.85, 0.45)),
+                BackgroundColor(OAK),
+            ))
+            .with_child((
+                CoverProgress,
+                Node {
+                    width: percent(0),
+                    height: percent(100),
+                    ..default()
+                },
+                BackgroundColor(MINT),
             ));
             p.spawn((
                 LoadingText,
-                Text::new("Loading textures..."),
-                TextFont {
-                    font_size: FontSize::Px(20.0),
-                    ..default()
-                },
-                TextColor(Color::srgb(0.75, 0.78, 0.8)),
+                CoverLine,
+                label("Loading supplies...", &skin.bold, 20., PAPER),
+            ));
+            p.spawn((
+                CoverLine,
+                label(
+                    "A / D   Steer        SHIFT   Dive        B   Field book",
+                    &skin.body,
+                    16.,
+                    HAZE,
+                ),
             ));
         });
 }
@@ -96,6 +122,11 @@ fn world_progress(chunks: &LoadedChunks, hero: Vec3) -> f32 {
     loaded as f32 / ((2 * RADIUS + 1) * (2 * RADIUS + 1)) as f32
 }
 
+type MeterFilter = (
+    Without<LoadingScreen>,
+    Or<(With<CoverTrack>, With<CoverProgress>)>,
+);
+
 #[allow(clippy::too_many_arguments)] // Bevy system parameters
 fn update_loading_screen(
     mut commands: Commands,
@@ -104,9 +135,14 @@ fn update_loading_screen(
     chunks: Option<Res<LoadedChunks>>,
     hero: Query<&Transform, With<Hero>>,
     mut screens: Query<(Entity, &mut BackgroundColor), With<LoadingScreen>>,
-    mut texts: Query<(&mut Text, &mut TextColor), With<LoadingText>>,
-    mut progress: Local<Progress>,
+    mut texts: Query<(&mut Text, &mut TextColor, Has<LoadingText>), With<CoverLine>>,
+    mut pictures: Query<&mut ImageNode, With<CoverArt>>,
+    mut bars: Query<(&mut Node, &mut BackgroundColor, Has<CoverProgress>), MeterFilter>,
+    progress: Option<ResMut<LoadingActive>>,
 ) {
+    let Some(mut progress) = progress else {
+        return;
+    };
     let Ok((screen, mut background)) = screens.single_mut() else {
         return;
     };
@@ -137,8 +173,17 @@ fn update_loading_screen(
         return;
     }
     background.0.set_alpha(1.0 - fade);
-    for (mut text, mut color) in &mut texts {
-        if text.0 != message {
+    for mut image in &mut pictures {
+        image.color.set_alpha(1. - fade);
+    }
+    for (mut node, mut bg, fill) in &mut bars {
+        bg.0.set_alpha(1. - fade);
+        if fill {
+            node.width = percent(world * 100.);
+        }
+    }
+    for (mut text, mut color, dynamic) in &mut texts {
+        if dynamic && text.0 != message {
             text.0 = message.clone();
         }
         color.0.set_alpha(1.0 - fade);

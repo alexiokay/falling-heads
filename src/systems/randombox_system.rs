@@ -101,6 +101,7 @@ fn spawn_randombox_internal(
 
     commands.spawn((
         RandomBox,
+        crate::systems::ascii_mode::scenes::Symbol("mystery-box"),
         crate::components::chunk::ChunkMember::at(position),
         SpriteBundle3d::new(
             meshes.add(Rectangle::new(RANDOMBOX_SIZE, RANDOMBOX_SIZE)),

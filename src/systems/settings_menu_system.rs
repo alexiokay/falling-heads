@@ -111,7 +111,34 @@ fn volume(parent: &mut ChildSpawnerCommands, label: &str, value: f32, marker: im
             });
         });
 }
-pub fn setup_settings_menu(mut commands: Commands, settings: Res<GameSettings>) {
+/// Apply one type family to the built-in settings pages and extension tabs.
+/// Scope to this menu and leave explicit theme fonts and diagnostic labels alone.
+pub(crate) fn style_settings_labels(
+    skin: Res<super::ui::almanac::Skin>,
+    parents: Query<&ChildOf>,
+    roots: Query<(), With<SettingsMenuRoot>>,
+    mut added: Query<(Entity, &mut TextFont), Added<Text>>,
+) {
+    for (entity, mut font) in &mut added {
+        if font.font == TextFont::default().font
+            && parents.iter_ancestors(entity).any(|p| roots.contains(p))
+        {
+            font.font = skin.bold.clone().into();
+            if let FontSize::Px(size) = font.font_size
+                && size < 15.
+            {
+                font.font_size = FontSize::Px(size + 1.);
+            }
+        }
+    }
+}
+
+pub fn setup_settings_menu(
+    mut commands: Commands,
+    settings: Res<GameSettings>,
+    skin: Res<super::ui::almanac::Skin>,
+) {
+    use super::ui::almanac::{HONEY, MINT, fabric, icon, label, rim};
     commands.insert_resource(SettingsNavigation::default());
     commands
         .spawn((
@@ -130,34 +157,33 @@ pub fn setup_settings_menu(mut commands: Commands, settings: Res<GameSettings>) 
             root.spawn((
                 Node {
                     width: Val::Percent(92.),
-                    max_width: Val::Px(600.),
+                    max_width: Val::Px(620.),
+                    border: UiRect::all(px(3)),
                     max_height: Val::Percent(96.),
                     padding: UiRect::all(Val::Px(18.)),
                     flex_direction: FlexDirection::Column,
                     row_gap: Val::Px(10.),
                     ..default()
                 },
-                BackgroundColor(Color::srgb(0.035, 0.055, 0.065)),
+                BackgroundColor(Color::srgba(0.052, 0.092, 0.145, 0.975)),
+                rim(MINT),
             ))
             .with_children(|p| {
-                p.spawn((
-                    Pickable::IGNORE,
-                    Text::new("SETTINGS"),
-                    TextFont {
-                        font_size: FontSize::Px(26.),
-                        ..default()
-                    },
-                ));
+                fabric(p, &skin);
+                p.spawn(super::ui::almanac::row(11.)).with_children(|p| {
+                    p.spawn(icon(&skin.journal, 31.));
+                    p.spawn(label("SETTINGS", &skin.title, 17., HONEY));
+                });
                 p.spawn(Node {
                     width: Val::Percent(100.),
-                    column_gap: Val::Px(8.),
+                    column_gap: Val::Px(5.),
                     ..default()
                 })
                 .with_children(|tabs| {
                     for (page, label) in [
                         (SettingsPage::General, "General"),
                         (SettingsPage::Graphics, "Graphics"),
-                        (SettingsPage::GameModes, "Game modes"),
+                        (SettingsPage::GameModes, "Modes"),
                         (SettingsPage::Character, "Character"),
                         (SettingsPage::Theme, "Theme"),
                         (SettingsPage::Cooldowns, "Cooldowns"),
@@ -219,6 +245,9 @@ pub fn setup_settings_menu(mut commands: Commands, settings: Res<GameSettings>) 
                 p.spawn((
                     SettingsPageRoot(SettingsPage::Graphics),
                     Node {
+                        overflow: Overflow::scroll_y(),
+                        min_height: Val::Px(0.),
+                        align_content: AlignContent::FlexStart,
                         display: Display::None,
                         width: Val::Percent(100.),
                         flex_direction: FlexDirection::Row,
@@ -361,25 +390,31 @@ pub fn settings_layout_and_style(
     mut texts: Query<&mut Text, With<ToggleButtonText>>,
 ) {
     for (page, mut node) in &mut pages {
-        node.display = if page.0 == nav.0 {
+        let display = if page.0 == nav.0 {
             Display::Flex
         } else {
             Display::None
         };
+        if node.display != display {
+            node.display = display;
+        }
     }
     for (interaction, mut color, children, tab, limit, vsync, fps, dev) in &mut buttons {
         let disabled = limit && settings.vsync_enabled;
-        color.0 = if disabled {
+        let next = if disabled {
             Color::srgb(0.08, 0.09, 0.10)
         } else if *interaction == PickingInteraction::Pressed {
             Color::srgb(0.20, 0.42, 0.46)
         } else if *interaction == PickingInteraction::Hovered {
             Color::srgb(0.16, 0.28, 0.31)
         } else if tab.is_some_and(|t| t.0 == nav.0) {
-            Color::srgb(0.13, 0.32, 0.36)
+            super::ui::almanac::TEAL
         } else {
             Color::srgb(0.10, 0.16, 0.19)
         };
+        if color.0 != next {
+            color.0 = next;
+        }
         let label = if vsync {
             Some(format!(
                 "VSync: {}",

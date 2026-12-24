@@ -13,6 +13,40 @@ use avian3d::prelude::*;
 use bevy::prelude::*;
 use bevy::world_serialization::WorldAssetRoot;
 
+// Each effect uses one immutable visual for its whole lifetime. A pack change
+// selects a new texture on the next spawn without repainting existing actors.
+#[derive(Default)]
+struct SharedDisc(Option<(Handle<Image>, Handle<Mesh>, Handle<StandardMaterial>)>);
+#[derive(bevy::ecs::system::SystemParam)]
+struct DiscArt<'w, 's> {
+    cache: Local<'s, SharedDisc>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+    materials: ResMut<'w, Assets<StandardMaterial>>,
+}
+impl DiscArt<'_, '_> {
+    fn draw(&mut self, texture: Handle<Image>, radius: f32, at: Vec3) -> SpriteBundle3d {
+        if self
+            .cache
+            .0
+            .as_ref()
+            .is_some_and(|(image, _, _)| *image != texture)
+        {
+            self.cache.0 = None;
+        }
+        let (_, mesh, paint) = self.cache.0.get_or_insert_with(|| {
+            let material = self.materials.add(StandardMaterial {
+                base_color_texture: Some(texture.clone()),
+                unlit: true,
+                alpha_mode: AlphaMode::Blend,
+                cull_mode: None,
+                ..default()
+            });
+            (texture, self.meshes.add(Circle::new(radius)), material)
+        });
+        SpriteBundle3d::new(mesh.clone(), paint.clone(), at)
+    }
+}
+
 pub struct EnemyAIPlugin;
 
 impl Plugin for EnemyAIPlugin {
@@ -78,10 +112,11 @@ fn skeleton_shoot_arrows(
             // Simple velocity - point at target
             let dx = target_pos.x - enemy_pos.x;
             let dy = target_pos.y - enemy_pos.y;
-            let distance = (dx * dx + dy * dy).sqrt();
-
-            // Calculate normalized direction (unit vector)
-            let direction = Vec3::new(dx / distance, dy / distance, 0.0);
+            let delta = Vec3::new(dx, dy, 0.);
+            let Some(direction) = delta.try_normalize() else {
+                continue;
+            };
+            let distance = delta.length();
 
             // Apply ARROW_SPEED directly to the direction
             let velocity = direction * ARROW_SPEED;
@@ -94,7 +129,7 @@ fn skeleton_shoot_arrows(
                 0.0, // Z=0 same as gameplay plane for proper collision detection
             );
 
-            info!(
+            trace!(
                 "Arrow shot: speed={}, distance={:.1}, vx={:.1}, vy={:.1}, actual_speed={:.1}",
                 ARROW_SPEED,
                 distance,
@@ -103,7 +138,7 @@ fn skeleton_shoot_arrows(
                 velocity.length()
             );
 
-            info!("🎯 DEBUG: Arrow GLB handle: {:?}", projectile_models.arrow);
+            trace!("🎯 DEBUG: Arrow GLB handle: {:?}", projectile_models.arrow);
 
             // Spawn arrow using GLB model (scale: bigger and longer)
             let arrow_entity = commands
@@ -138,8 +173,7 @@ fn yeti_throw_snowballs(
     targets: Res<crate::systems::target_index::ActorTargets>,
     time: Res<Time>,
     projectile_textures: Option<Res<ProjectileTextures>>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut discs: DiscArt,
 ) {
     // Wait for textures to load
     let Some(projectile_textures) = projectile_textures else {
@@ -177,8 +211,9 @@ fn yeti_throw_snowballs(
             // Calculate velocity toward target
             let dx = target_pos.x - enemy_pos.x;
             let dy = target_pos.y - enemy_pos.y;
-            let distance = (dx * dx + dy * dy).sqrt();
-            let direction = Vec3::new(dx / distance, dy / distance, 0.0);
+            let Some(direction) = Vec3::new(dx, dy, 0.).try_normalize() else {
+                continue;
+            };
             let velocity = direction * SNOWBALL_SPEED;
 
             // Spawn snowball offset from Yeti
@@ -189,23 +224,12 @@ fn yeti_throw_snowballs(
                 0.0,
             );
 
-            let material = materials.add(StandardMaterial {
-                base_color: Color::WHITE,
-                base_color_texture: Some(projectile_textures.snowball.clone()),
-                unlit: true,
-                alpha_mode: AlphaMode::Blend,
-                cull_mode: None,
-                ..default()
-            });
-
             let snowball = commands
                 .spawn((
                     Snowball::new(),
                     LinearVelocity(velocity),
                     RigidBody::Dynamic,
-                    Mass(0.1),
-                    Collider::sphere(SNOWBALL_SIZE / 2.0),
-                    Sensor,
+                    avian_physics::round_sensor(0.1, SNOWBALL_SIZE / 2.),
                     GravityScale(0.6),
                     Restitution::new(0.0),
                     Friction::new(0.1),
@@ -214,9 +238,9 @@ fn yeti_throw_snowballs(
                         .lock_rotation_y()
                         .lock_rotation_z()
                         .lock_translation_z(),
-                    SpriteBundle3d::new(
-                        meshes.add(Circle::new(SNOWBALL_SIZE / 2.0)),
-                        material,
+                    discs.draw(
+                        projectile_textures.snowball.clone(),
+                        SNOWBALL_SIZE / 2.,
                         spawn_pos,
                     ),
                 ))
@@ -237,8 +261,7 @@ fn ghast_shoot_fireballs(
     targets: Res<crate::systems::target_index::ActorTargets>,
     time: Res<Time>,
     asset_server: Res<AssetServer>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut discs: DiscArt,
 ) {
     const FIREBALL_SPEED: f32 = 500.0; // Much faster - was too slow
     const FIREBALL_SIZE: f32 = 32.0;
@@ -271,8 +294,9 @@ fn ghast_shoot_fireballs(
             // Calculate velocity toward target
             let dx = target_pos.x - enemy_pos.x;
             let dy = target_pos.y - enemy_pos.y;
-            let distance = (dx * dx + dy * dy).sqrt();
-            let direction = Vec3::new(dx / distance, dy / distance, 0.0);
+            let Some(direction) = Vec3::new(dx, dy, 0.).try_normalize() else {
+                continue;
+            };
             let velocity = direction * FIREBALL_SPEED;
 
             // Spawn fireball offset from Ghast (must be outside ghast's 160x160 collider = 80 radius)
@@ -284,36 +308,21 @@ fn ghast_shoot_fireballs(
             );
 
             let fireball_texture = asset_server.load("textures/projectiles/fireball.png");
-            let material = materials.add(StandardMaterial {
-                base_color: Color::WHITE,
-                base_color_texture: Some(fireball_texture),
-                unlit: true,
-                alpha_mode: AlphaMode::Blend,
-                cull_mode: None,
-                ..default()
-            });
-
             commands.spawn((
                 Fireball::new(2), // 2 damage fireballs
                 LinearVelocity(velocity),
                 RigidBody::Dynamic,
-                Mass(1.0), // CRITICAL: Must have mass to prevent NaN in physics calculations
-                Collider::sphere(FIREBALL_SIZE / 2.0),
+                avian_physics::round_sensor(1., FIREBALL_SIZE / 2.),
                 GravityScale(0.0), // No gravity - flies straight
                 Restitution::new(0.0),
                 Friction::new(0.0),
                 LockedAxes::ROTATION_LOCKED,
-                Sensor, // Fireball is a sensor - triggers collision without physics push
                 CollisionEventsEnabled,
                 CollisionLayers::new(
                     crate::components::collision_layers::GameLayer::Snowball, // Use Snowball layer (same projectile category)
                     crate::components::collision_layers::GameLayer::Snowball.filters(), // Collide with blocks, characters, enemies
                 ),
-                SpriteBundle3d::new(
-                    meshes.add(Circle::new(FIREBALL_SIZE / 2.0)),
-                    material,
-                    spawn_pos,
-                ),
+                discs.draw(fireball_texture, FIREBALL_SIZE / 2., spawn_pos),
             ));
 
             // Add shooting animation component to ghast

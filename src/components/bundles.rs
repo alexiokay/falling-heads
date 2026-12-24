@@ -39,6 +39,17 @@ pub mod avian_physics {
     use super::*;
     use crate::components::collision_layers::GameLayer;
 
+    /// Avian ignores collider mass properties on sensors, including their
+    /// angular inertia. Provide both values, even when rotation is locked.
+    pub(crate) fn round_sensor(mass: f32, radius: f32) -> (Mass, AngularInertia, Collider, Sensor) {
+        (
+            Mass(mass),
+            AngularInertia::new(Vec3::splat(0.4 * mass * radius * radius)),
+            Collider::sphere(radius),
+            Sensor,
+        )
+    }
+
     /// Hero/Villager physics (64x64, bouncy) with collision layer
     pub fn character() -> (
         RigidBody,
@@ -135,26 +146,12 @@ pub mod avian_physics {
     }
 
     /// Arrow physics - Uses Avian Dynamic with gravity for realistic arc
-    pub fn arrow(
-        velocity: Vec3,
-    ) -> (
-        RigidBody,
-        LinearVelocity,
-        GravityScale,
-        Mass,
-        Collider,
-        Sensor,
-        LockedAxes,
-        CollisionLayers,
-        NoTransformEasing,
-    ) {
+    pub fn arrow(velocity: Vec3) -> impl Bundle {
         (
             RigidBody::Dynamic, // Dynamic = responds to gravity for realistic arc
             LinearVelocity(velocity),
-            GravityScale(1.0),     // Use global gravity
-            Mass(0.1),             // CRITICAL: Light mass prevents NaN in physics
-            Collider::sphere(8.0), // Small spherical collider for arrow tip
-            Sensor,                // Sensor = detects collisions but doesn't apply forces
+            GravityScale(1.0), // Use global gravity
+            round_sensor(0.1, 8.),
             LockedAxes::new()
                 .lock_rotation_x()
                 .lock_rotation_y()

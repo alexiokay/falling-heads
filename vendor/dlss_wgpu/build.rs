@@ -44,6 +44,10 @@ fn main() {
         println!("cargo:rustc-link-lib=dylib=dl");
     }
 
+    let nr_headers = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/native-sdk/dlssnr-2/include");
+    if !nr_headers.join("nvsdk_ngx_helpers_dlssnr_vk.h").is_file() {
+        panic!("Run tools/Stage-DlssNeuralRendering.ps1 to stage NVIDIA's pinned Vulkan headers");
+    }
     // Generate rust bindings
     #[cfg(not(target_os = "windows"))]
     let vulkan_sdk_include = "include";
@@ -54,6 +58,7 @@ fn main() {
         .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))
         .wrap_static_fns(true)
         .wrap_static_fns_path(out_dir.join("wrap_static_fns"))
+        .clang_arg(format!("-I{}", nr_headers.display()))
         .clang_arg(format!("-I{dlss_sdk}/include"))
         .clang_arg(format!("-I{vulkan_sdk}/{vulkan_sdk_include}"))
         .allowlist_item(".*NGX.*")
@@ -69,6 +74,7 @@ fn main() {
     // Generate and link a library for static inline functions
     cc::Build::new()
         .file(out_dir.join("wrap_static_fns.c"))
+        .include(nr_headers)
         .includes([
             format!("{dlss_sdk}/include"),
             format!("{vulkan_sdk}/{vulkan_sdk_include}"),

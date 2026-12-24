@@ -1,3 +1,4 @@
+pub(crate) mod almanac;
 pub mod commands_panel;
 pub mod dev_panel;
 pub mod health_ui;

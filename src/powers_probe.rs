@@ -32,6 +32,7 @@ struct Probe {
     started: bool,
     cooldown_at: Option<f32>,
     second_bolt: bool,
+    preview_frame: Option<u32>,
 }
 
 fn capture(w: &mut World, name: &str) {
@@ -161,6 +162,16 @@ pub fn run(w: &mut World) {
         return;
     }
     let (power, name) = POWERS[index];
+    if matches!(power, P::BlackHole)
+        && let Some(at) = fired_at
+        && std::env::args().any(|arg| arg == "--ascii-preview")
+    {
+        let frame = ((now - at) * 15.0) as u32;
+        if frame < 32 && w.resource::<Probe>().preview_frame != Some(frame) {
+            w.resource_mut::<Probe>().preview_frame = Some(frame);
+            capture(w, &format!("blackhole-frame-{frame:02}"));
+        }
+    }
     match fired_at {
         None => {
             let start = hero(w).map_or(Vec3::ZERO, |h| h.1);

@@ -9,6 +9,7 @@ pub enum GameState {
     Prison,
     Paused,
     Settings,
+    LowWaterFerry,
 }
 
 /// The game world is running: normal play. The space prison pauses it, like the

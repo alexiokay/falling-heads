@@ -4,13 +4,57 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_mushroom_passes_falling_water_and_grass_soil_holds_it() {
+        use crate::systems::biome_content::Tile;
+        assert!(!runtime::blocks_flow(BlockType::Mushroom, None));
+        assert!(!runtime::blocks_flow(BlockType::Grass, Some(&Tile::Grass)));
+        assert!(runtime::blocks_flow(BlockType::Grass, None));
+        let blocked = [
+            ((0, 0), BlockType::Mushroom),
+            ((-1, 0), BlockType::Stone),
+            ((0, -1), BlockType::Grass),
+            ((1, 0), BlockType::Dirt),
+        ]
+        .into_iter()
+        .filter_map(|(cell, kind)| runtime::blocks_flow(kind, None).then_some(cell))
+        .collect();
+        let mut world = FluidWorld::default();
+        world.cells.insert(
+            (0, 1),
+            Volume {
+                kind: Liquid::Water,
+                amount: 8,
+                reserve: 0,
+            },
+        );
+        world.step(&blocked, |_| true);
+        assert_eq!(world.cells[&(0, 0)].amount, 8);
+    }
+
+    #[test]
+    fn ascii_pool_has_a_single_shared_sloped_waterline() {
+        let mut world = FluidWorld::default();
+        for (x, amount) in [(0, 2), (1, 6)] {
+            world.deposit((x, 0), Liquid::Water, amount);
+            world.supported.insert((x, 0));
+        }
+        let mesh = liquid_mesh(&world, Liquid::Water, |_| true, true);
+        let bevy::mesh::VertexAttributeValues::Float32x3(p) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
+        else {
+            panic!()
+        };
+        assert!(p.iter().any(|v| v[0] == 32. && v[1] == 0.));
+        assert!(p.iter().all(|v| v[0] != 32. || v[1] == 0. || v[1] == -32.));
+    }
+    #[test]
     fn fluid_mesh_layouts_keep_all_vertex_attribute_lengths_equal() {
         let mut world = FluidWorld::default();
         world.deposit((0, 0), Liquid::Water, 8);
         world.supported.insert((0, 0));
         for mesh in [
             empty_mesh(),
-            liquid_mesh(&world, Liquid::Water, |_| true),
+            liquid_mesh(&world, Liquid::Water, |_| true, false),
             steam_mesh(&world),
         ] {
             assert!(mesh.contains_attribute(Mesh::ATTRIBUTE_POSITION));
@@ -63,7 +107,7 @@ mod tests {
             let mut world = FluidWorld::default();
             world.deposit((0, 0), kind, 8);
             world.supported.insert((0, 0));
-            let mesh = liquid_mesh(&world, kind, |_| true);
+            let mesh = liquid_mesh(&world, kind, |_| true, false);
             let bevy::mesh::VertexAttributeValues::Float32x3(p) =
                 mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
             else {
@@ -81,7 +125,7 @@ mod tests {
             w.deposit(p, Liquid::Water, 8);
             w.supported.insert(p);
         }
-        let mesh = liquid_mesh(&w, Liquid::Water, |_| true);
+        let mesh = liquid_mesh(&w, Liquid::Water, |_| true, false);
         let bevy::mesh::VertexAttributeValues::Float32x3(pos) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
         else {
@@ -462,7 +506,7 @@ mod tests {
             "Falling fluid must not spread into mid-air shelves"
         );
         assert!(w.falling.contains_key(&(0, 3)) && w.falling.contains_key(&(0, 2)));
-        let mesh = liquid_mesh(&w, Liquid::Water, |_| true);
+        let mesh = liquid_mesh(&w, Liquid::Water, |_| true, false);
         let bevy::mesh::VertexAttributeValues::Float32x3(vertices) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
         else {
@@ -680,6 +724,7 @@ mod tests {
 #[cfg(test)]
 mod encounter_tests {
     use super::*;
+
     #[test]
     fn ice_refuses_occupied_or_falling_water_and_preserves_shallow_volume() {
         let mut world = FluidWorld::default();

@@ -1,4 +1,4 @@
-param([switch]$ResolveOnly)
+param([switch]$ResolveOnly,[switch]$FieldNotes)
 $ErrorActionPreference = 'Stop'
 $gameRoot = Split-Path -Parent $PSScriptRoot
 try {
@@ -11,7 +11,7 @@ try {
     if (-not (Test-Path -LiteralPath $gameExe)) { $gameExe = Join-Path $buildRoot 'MineHeads.exe' }
     if (-not (Test-Path -LiteralPath $gameExe)) { throw 'The active Falling Heads build is missing.' }
     if ((Get-FileHash -LiteralPath $gameExe -Algorithm SHA256).Hash -ne $manifest.sha256) { throw 'The active build failed its integrity check.' }
-    $allowedRuntimes=@('nvngx_dlss.dll','nvngx_dlssd.dll','sl.interposer.dll','sl.common.dll','sl.dlss_g.dll','sl.reflex.dll','sl.pcl.dll','nvngx_dlssg.dll','NvLowLatencyVk.dll')
+    $allowedRuntimes=@('nvngx_dlss.dll','nvngx_dlssd.dll','nvngx_dlssnr.dll','sl.interposer.dll','sl.common.dll','sl.dlss_g.dll','sl.reflex.dll','sl.pcl.dll','nvngx_dlssg.dll','NvLowLatencyVk.dll')
     if (-not $manifest.runtimeDlls.'nvngx_dlss.dll' -or -not $manifest.runtimeDlls.'nvngx_dlssd.dll') {throw 'Missing core runtime hashes.'}
     foreach ($name in $manifest.runtimeDlls.PSObject.Properties.Name) {
         if ($name -notin $allowedRuntimes) {throw 'Invalid runtime name.'}
@@ -20,6 +20,9 @@ try {
             (Get-FileHash -LiteralPath $runtime -Algorithm SHA256).Hash -ne $manifest.runtimeDlls.$name) {
             throw "The active NVIDIA runtime failed its integrity check: $name"
         }
+    }
+    if ($FieldNotes -and -not (Test-Path -LiteralPath (Join-Path $buildRoot 'assets/packs/field-notes/pack.json'))) {
+        throw 'Field Notes is missing from this build.'
     }
     if ($ResolveOnly) { $gameExe; exit 0 }
     # Only played releases count; test and dev builds under target\ run alongside.
@@ -36,6 +39,7 @@ try {
     # Assets are an immutable snapshot belonging to this binary. A later update
     # cannot hot-reload incompatible shaders into an already running session.
     $env:BEVY_ASSET_ROOT = $buildRoot
+    if ($FieldNotes) { $env:FALLING_HEADS_PRESENTATION='field-notes' }
     . (Join-Path $PSScriptRoot 'Run-FallingHeadsSession.ps1')
     Invoke-FallingHeadsSession -Executable $gameExe -GameRoot $gameRoot -BuildVersion $manifest.version -BuildHash $manifest.sha256
 } catch {

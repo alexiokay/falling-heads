@@ -1,3 +1,4 @@
+import super::ascii_effect::ink;
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> effect: vec4<f32>;
@@ -16,5 +17,5 @@ import bevy_pbr::render::mesh_view_bindings::view;
     let travelling=smoothstep(0.92,0.995,sin(facing*43.0-angle*3.0+t*2.3+swirl))*pow(1.0-facing,1.7);
     let energy=rim*(0.30+0.12*swirl)+crest*0.62+veil+travelling*0.20;
     let color=mix(vec3<f32>(0.15,0.48,0.70),vec3<f32>(0.70,1.10,1.08),crest);
-    return vec4<f32>(color*(1.0+crest*0.8),energy*effect.y);
+    return ink(vec4<f32>(color*(1.0+crest*0.8),energy*effect.y), in.uv, vec2<f32>(37.0, 18.0), effect.x, 2u);
 }

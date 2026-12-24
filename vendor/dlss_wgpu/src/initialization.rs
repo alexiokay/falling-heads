@@ -67,6 +67,11 @@ pub fn register_instance_extensions(
         Ok((_, false)) => feature_support.ray_reconstruction_supported = false,
         Err(err) => result = Err(err),
     };
+    if let Ok((extensions, true)) = required_instance_extensions(
+        project_id, NVSDK_NGX_Feature_NVSDK_NGX_Feature_Reserved18, args.entry,
+    ) {
+        args.extensions.extend(extensions);
+    }
     result
 }
 
@@ -141,6 +146,12 @@ pub fn register_device_extensions(
         Ok((_, false)) => feature_support.ray_reconstruction_supported = false,
         Err(err) => result = Err(err),
     };
+    if let Ok((extensions, true)) = required_device_extensions(
+        project_id, NVSDK_NGX_Feature_NVSDK_NGX_Feature_Reserved18, raw_adapter,
+        raw_instance.handle(), raw_physical_device,
+    ) {
+        args.extensions.extend(extensions);
+    }
     result
 }
 
@@ -159,7 +170,7 @@ fn required_instance_extensions(
             &mut required_extensions,
         ))?;
         let required_extensions =
-            slice::from_raw_parts(required_extensions, required_extension_count as usize);
+            if required_extension_count == 0 { &[] } else { slice::from_raw_parts(required_extensions, required_extension_count as usize) };
         let required_extensions = required_extensions
             .iter()
             .map(|extension| CStr::from_ptr(extension.extension_name.as_ptr()));
@@ -195,7 +206,7 @@ fn required_device_extensions(
             &mut required_extensions,
         ))?;
         let required_extensions =
-            slice::from_raw_parts(required_extensions, required_extension_count as usize);
+            if required_extension_count == 0 { &[] } else { slice::from_raw_parts(required_extensions, required_extension_count as usize) };
         let required_extensions = required_extensions
             .iter()
             .map(|extension| CStr::from_ptr(extension.extension_name.as_ptr()));

@@ -1,3 +1,4 @@
+import super::ascii_effect::ink;
 import bevy_pbr::render::forward_io::VertexOutput;
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> effect: vec4<f32>;
 @fragment
@@ -6,7 +7,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if effect.y>1.5 {
         let p=in.uv*2.0-1.0;let r=length(p);let front=effect.x*0.8+0.08;
         let ring=1.0-smoothstep(0.012,0.075,abs(r-front));
-        return vec4<f32>(vec3<f32>(0.35,0.70,0.85),ring*effect.w*0.65);
+        return ink(vec4<f32>(vec3<f32>(0.35,0.70,0.85),ring*effect.w*0.65), in.uv, vec2<f32>(13.0), effect.z, 2u);
     }
     // Pixel beams.
     let is_laser = effect.y > 0.5 && effect.y < 1.5;
@@ -28,5 +29,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var color = select(edge, middle, distance < 0.19);
     let core = select(vec3<f32>(1.0,0.99,0.96), vec3<f32>(1.0,0.90,0.62), is_laser);
     color = select(color, core, distance < 0.075);
-    return vec4<f32>(color, effect.w * select(0.8, 1.0, distance < width));
+    let cells = select(vec2<f32>(44.0, 3.0), vec2<f32>(250.0, 27.0), is_laser);
+    return ink(vec4<f32>(color, effect.w * select(0.8, 1.0, distance < width)), in.uv, cells, effect.z, 0u);
 }

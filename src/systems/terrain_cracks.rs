@@ -158,9 +158,9 @@ fn update(
             if let Some(original) = original {
                 commands
                     .entity(e)
-                    .insert(MeshMaterial3d(original.material.clone()))
-                    .remove::<MeshMaterial3d<Cracked>>()
-                    .remove::<Original>();
+                    .try_insert(MeshMaterial3d(original.material.clone()))
+                    .try_remove::<MeshMaterial3d<Cracked>>()
+                    .try_remove::<Original>();
             }
             continue;
         }
@@ -200,8 +200,8 @@ fn update(
         }
         commands
             .entity(e)
-            .remove::<MeshMaterial3d<StandardMaterial>>()
-            .insert((
+            .try_remove::<MeshMaterial3d<StandardMaterial>>()
+            .try_insert((
                 MeshMaterial3d(generated.clone()),
                 Original {
                     material: source,

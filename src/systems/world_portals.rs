@@ -37,8 +37,8 @@ impl Plugin for WorldPortalPlugin {
 }
 
 #[derive(Resource, Default)]
-struct TravelLock {
-    remaining: f32,
+pub(crate) struct TravelLock {
+    pub(crate) remaining: f32,
 }
 
 #[derive(Resource, Default)]
@@ -55,11 +55,14 @@ fn update_notice(
 ) {
     notice.remaining = (notice.remaining - time.delta_secs()).max(0.);
     for mut text in &mut labels {
-        **text = if notice.remaining > 0. {
-            notice.text.clone()
+        let next = if notice.remaining > 0. {
+            notice.text.as_str()
         } else {
-            String::new()
+            ""
         };
+        if text.0 != next {
+            text.0 = next.to_owned();
+        }
     }
 }
 
@@ -76,7 +79,7 @@ pub fn next_biome(biome: BiomeType) -> BiomeType {
     }
 }
 
-fn request_travel(
+pub(crate) fn request_travel(
     position: Vec3,
     destination: BiomeType,
     teleport: &mut BiomeTeleport,
@@ -90,6 +93,7 @@ fn request_travel(
         nearest_biome_y(position.y, destination),
         position.z,
     ));
+    teleport.atlas_ticket = None;
     lock.remaining = 20.;
     true
 }
@@ -221,11 +225,16 @@ fn setup(
         TextColor(Color::srgb(0.88, 0.76, 1.)),
         Node {
             position_type: PositionType::Absolute,
-            bottom: Val::Px(72.),
-            left: Val::Percent(15.),
+            bottom: Val::Px(156.),
+            right: Val::Px(16.),
+            max_width: Val::Percent(55.),
             ..default()
         },
-        GlobalZIndex(490),
+        bevy::ui::widget::TextShadow {
+            offset: Vec2::splat(1.5),
+            color: Color::BLACK,
+        },
+        GlobalZIndex(66),
         Pickable::IGNORE,
     ));
     commands.insert_resource(GateAssets {

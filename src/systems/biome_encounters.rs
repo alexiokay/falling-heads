@@ -18,6 +18,7 @@ use bevy::{
     prelude::*, reflect::TypePath, render::render_resource::AsBindGroup, shader::ShaderRef,
 };
 pub(crate) use mechanisms::Stunned;
+#[cfg(feature = "probes")]
 pub(crate) use mechanisms::probe::run as mechanism_probe;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
@@ -729,8 +730,10 @@ struct StyleProbe {
 mod structures;
 pub(crate) use structures::*;
 
+#[cfg(feature = "probes")]
 #[path = "biome_encounters/probe.rs"]
 mod probe;
+#[cfg(feature = "probes")]
 pub(crate) use probe::*;
 
 #[cfg(test)]

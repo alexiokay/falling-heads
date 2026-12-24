@@ -11,6 +11,22 @@ use bevy::{
 pub struct VisualProbePlugin;
 impl Plugin for VisualProbePlugin {
     fn build(&self, app: &mut App) {
+        if std::env::args().any(|a| a == "--biome-backdrop-test") {
+            app.add_systems(Last, crate::systems::asset_packs::probe_regions);
+            return;
+        }
+        if std::env::args().any(|a| a == "--cemetery-test") {
+            app.insert_resource(crate::resources::world_seed::WorldSeed::new(921));
+            crate::systems::asset_packs::install_cemetery_probe(app);
+            return;
+        }
+        if std::env::args().any(|a| a == "--ferry-scene-test") {
+            app.add_systems(
+                PreUpdate,
+                crate::systems::low_water_ferry::probe.after(bevy::input::InputSystems),
+            );
+            return;
+        }
         if std::env::args().any(|a| a == "--depth-benchmark") {
             app.insert_resource(crate::resources::world_seed::WorldSeed::new(921));
         }
@@ -19,6 +35,7 @@ impl Plugin for VisualProbePlugin {
             .frame_generation = false;
         if std::env::args().any(|a| {
             a == "--crowd-test"
+                || a == "--fast-motion-test"
                 || a == "--ecology-test"
                 || a == "--forest-trees-test"
                 || a == "--forest-weather-rt-test"
@@ -67,6 +84,14 @@ fn report(label: &str, values: &mut [f32]) {
     }
 }
 fn probe(world: &mut World) {
+    if std::env::args().any(|a| a == "--ascii-shapes-test") {
+        ascii_shapes(world);
+        return;
+    }
+    if std::env::args().any(|a| a == "--ascii-gallery-test") {
+        ascii_gallery(world);
+        return;
+    }
     if std::env::args().any(|a| a == "--depth-benchmark") {
         crate::depth_probe::run(world);
         return;
@@ -914,6 +939,13 @@ fn tree_probe(world: &mut World) {
         let mut cycle = world.resource_mut::<crate::resources::day_night_cycle::DayNightCycle>();
         cycle.current_time = cycle.cycle_duration * 0.25;
     }
+    if step == 4 && world.resource::<GraphicsSettings>().ascii_mode {
+        let frame = world.resource::<Probe>().captures;
+        if frame < 24 && t >= 21. + frame as f32 / 8. {
+            capture(world, &format!("crown-wind-{frame:02}"));
+            world.resource_mut::<Probe>().captures += 1;
+        }
+    }
     match step {
         0 if t > 6. => {
             world
@@ -971,11 +1003,12 @@ fn tree_probe(world: &mut World) {
                 .iter(world)
             {
                 assert_eq!(
-                    material.0,
+                    crate::systems::ascii_mode::original_material(world, &material.0),
                     expected[&(
                         *species,
                         *kind == crate::components::block::BlockType::Leaves
-                    )],
+                    )]
+                        .id(),
                     "Species material was overwritten"
                 );
             }
@@ -1120,4 +1153,191 @@ fn fire_probe(world: &mut World) {
         _ => return,
     }
     world.resource_mut::<Probe>().step += 1;
+}
+
+/// Exercise live density changes, named props, character art, fluid animation,
+/// biome scenery and the ordinary-art restoration in the same game session.
+fn ascii_shapes(w: &mut World) {
+    use crate::{
+        components::{
+            enemy::{Enemy, EnemyType},
+            hero::Hero,
+        },
+        resources::command_queue::{PowerCommand, PowerCommandType},
+        systems::ascii_mode::scenes::Symbol,
+    };
+    let now = w.resource::<Time<Real>>().elapsed_secs();
+    let step = w.resource::<Probe>().step;
+    assert!(now < 95., "shape gallery timed out at {step}");
+    let Ok(hero) = w
+        .query_filtered::<&Transform, With<Hero>>()
+        .single(w)
+        .map(|p| p.translation)
+    else {
+        return;
+    };
+    match step {
+        0 if now > 7. => {
+            w.resource_mut::<Time<Virtual>>().pause();
+            w.query::<&mut Window>()
+                .single_mut(w)
+                .unwrap()
+                .resolution
+                .set(1280., 800.);
+            w.spawn((
+                Enemy::new(EnemyType::Spider),
+                Transform::from_xyz(hero.x - 78., hero.y + 63., 40.),
+                Visibility::Inherited,
+            ));
+            let queue = crate::plugins::external_api_plugin::get_command_queue().unwrap();
+            queue
+                .lock()
+                .unwrap()
+                .push_back(PowerCommand::new(PowerCommandType::Anvil, "gallery".into()));
+        }
+        1 if now > 10. => {
+            let mut found = 0;
+            for (symbol, mut pose) in w.query::<(&Symbol, &mut Transform)>().iter_mut(w) {
+                if symbol.0 == "anvil" {
+                    pose.translation = hero + Vec3::new(82. + found as f32 * 160., 63., 40.);
+                    found += 1;
+                }
+            }
+            assert_eq!(found, 3);
+            w.resource_mut::<GraphicsSettings>().ascii_density = 0;
+        }
+        2 if now > 14. => {
+            capture(w, "shapes-coarse");
+            w.resource_mut::<GraphicsSettings>().ascii_density = 1;
+        }
+        3 if now > 19. => {
+            capture(w, "shapes-medium");
+            w.resource_mut::<GraphicsSettings>().ascii_density = 2;
+        }
+        4 if now > 24. => {
+            capture(w, "shapes-fine");
+        }
+        5 if now > 27. => {
+            w.write_message(AppExit::Success);
+        }
+        _ => return,
+    }
+    w.resource_mut::<Probe>().step += 1;
+}
+
+fn ascii_gallery(w: &mut World) {
+    use crate::{
+        components::{block::BiomeType, hero::Hero},
+        resources::command_queue::{PowerCommand, PowerCommandType},
+        systems::character_select::ChosenCharacter,
+    };
+    let t = w.resource::<Time<Real>>().elapsed_secs();
+    let step = w.resource::<Probe>().step;
+    let active_texture = |w: &World, name: &str| {
+        let materials = w.resource::<Assets<StandardMaterial>>();
+        let assets = w.resource::<AssetServer>();
+        materials.iter().any(|(_, m)| {
+            m.base_color_texture.as_ref().is_some_and(|im| {
+                let source = crate::systems::ascii_mode::original_image(w, im);
+                source.path().is_some_and(|p| p.path().ends_with(name))
+                    && assets.is_loaded_with_dependencies(source.id())
+            })
+        })
+    };
+    assert!(t < 100., "ASCII gallery timeout at {step}");
+    if (7..=9).contains(&step) {
+        let n = w.resource::<Probe>().captures;
+        if n < 24 && t >= 19. + (n as f32) / 8. {
+            capture(w, &format!("ascii-flow-{n:02}"));
+            w.resource_mut::<Probe>().captures += 1;
+        }
+    }
+    match step {
+        0 if t > 7. => {
+            w.query::<&mut Window>()
+                .single_mut(w)
+                .unwrap()
+                .resolution
+                .set(1440., 900.);
+            w.resource_mut::<ChosenCharacter>().character = 5;
+            w.resource_mut::<GraphicsSettings>().ascii_density = 0;
+        }
+        1 if t > 10. => {
+            let hero = w
+                .query_filtered::<&MeshMaterial3d<StandardMaterial>, With<Hero>>()
+                .single(w)
+                .unwrap();
+            let image = w
+                .resource::<Assets<StandardMaterial>>()
+                .get(&hero.0)
+                .unwrap()
+                .base_color_texture
+                .as_ref()
+                .unwrap();
+            assert!(
+                crate::systems::ascii_mode::original_image(w, image)
+                    .path()
+                    .unwrap()
+                    .path()
+                    .ends_with("textures/entities/enemy/penguin.png")
+            );
+            capture(w, "ascii-coarse");
+            w.resource_mut::<GraphicsSettings>().ascii_density = 2;
+        }
+        2 if t > 13. => {
+            capture(w, "ascii-fine");
+            crate::systems::dragon_flyover::smoke_spawn(w);
+        }
+        3 if t > 14. => {
+            crate::systems::dragon_flyover::smoke_turn(w);
+        }
+        4 if t > 14.4 => {
+            assert!(active_texture(w, "dragon-wing.png"));
+            capture(w, "ascii-dragon");
+            let q = crate::plugins::external_api_plugin::get_command_queue().unwrap();
+            let mut queue = q.lock().unwrap();
+            for power in [PowerCommandType::RandomBox, PowerCommandType::Tnt] {
+                queue.push_back(PowerCommand::new(power, "gallery".into()));
+            }
+        }
+        5 if t > 15.8
+            && active_texture(w, "mystery-box.png")
+            && active_texture(w, "tnt-atlas.png") =>
+        {
+            capture(w, "ascii-boxes");
+        }
+        6 if t > 18. => {
+            crate::smoke_test::liquid_gallery(w);
+        }
+        7 if t > 21. => {
+            capture(w, "ascii-fluids-a");
+        }
+        8 if t > 21.8 => {
+            capture(w, "ascii-fluids-b");
+        }
+        9 if t > 23. => {
+            let y = crate::utils::biome_utils::nearest_biome_y(0., BiomeType::End);
+            w.resource_mut::<crate::systems::biome_teleport::BiomeTeleport>()
+                .target = Some(Vec3::new(0., y, 90.));
+        }
+        10 if t > 30. && active_texture(w, "end-wide-sky.png") => {
+            capture(w, "ascii-end");
+        }
+        11 if t > 32. => {
+            w.resource_mut::<GraphicsSettings>().ascii_mode = false;
+        }
+        12 if t > 34. => {
+            assert_eq!(
+                active_texture(w, "dragon-wing.png"),
+                w.resource::<crate::systems::asset_packs::AssetPacks>()
+                    .uses_cemetery()
+            );
+            eprintln!(
+                "[ASCII GALLERY] named meshes, selected hero, densities, fluid frames, End panorama and toggle passed"
+            );
+            w.write_message(AppExit::Success);
+        }
+        _ => return,
+    }
+    w.resource_mut::<Probe>().step += 1;
 }

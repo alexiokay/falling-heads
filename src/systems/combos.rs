@@ -98,6 +98,7 @@ struct HudState {
 struct ComboSpark {
     velocity: Vec3,
     life: f32,
+    size: f32,
 }
 
 pub struct CombosPlugin;
@@ -150,7 +151,7 @@ fn setup(mut commands: Commands, server: Res<AssetServer>) {
         Node {
             position_type: PositionType::Absolute,
             left: Val::Px(12.),
-            bottom: Val::Px(84.),
+            bottom: Val::Px(150.),
             ..default()
         },
         GlobalZIndex(60),
@@ -412,7 +413,9 @@ fn combo_hud(
     if text.0 != line {
         text.0 = line;
     }
-    color.0 = tint;
+    if color.0 != tint {
+        color.0 = tint;
+    }
     if !matches!(font.font_size, FontSize::Px(px) if px == size) {
         font.font_size = FontSize::Px(size);
     }
@@ -427,36 +430,31 @@ fn combo_font_px(count: u32) -> f32 {
     (16.0 + count.min(50) as f32 * 0.12).round()
 }
 
+#[derive(Default)]
+struct TrailState {
+    artwork: Option<(Handle<Mesh>, [Handle<StandardMaterial>; 3])>,
+    fractional: f32,
+}
+
 /// A glowing trail behind the hero from x10, brighter and denser as it grows.
 fn combo_trail(
     mut commands: Commands,
     time: Res<Time>,
     heroes: Query<(&Combo, &Transform, &avian3d::prelude::LinearVelocity), With<Hero>>,
-    mut sparks: Query<
-        (
-            Entity,
-            &mut ComboSpark,
-            &mut Transform,
-            &MeshMaterial3d<StandardMaterial>,
-        ),
-        Without<Hero>,
-    >,
+    mut sparks: Query<(Entity, &mut ComboSpark, &mut Transform), Without<Hero>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut mesh: Local<Option<Handle<Mesh>>>,
+    mut trail: Local<TrailState>,
 ) {
     let dt = time.delta_secs();
-    for (e, mut s, mut t, material) in &mut sparks {
+    for (e, mut s, mut t) in &mut sparks {
         s.life -= dt;
         if s.life <= 0.0 {
             commands.entity(e).despawn();
             continue;
         }
         t.translation += s.velocity * dt;
-        t.scale *= 1.0 - dt * 1.5;
-        if let Some(mut m) = materials.get_mut(&material.0) {
-            m.base_color.set_alpha((s.life / 0.4).min(1.0));
-        }
+        t.scale = Vec3::splat(s.size * (s.life / 0.4).sqrt());
     }
     let Ok((combo, hero, velocity)) = heroes.single() else {
         return;
@@ -465,23 +463,42 @@ fn combo_trail(
         return;
     }
     let mut rng = rand::rng();
-    let mesh = mesh
-        .get_or_insert_with(|| meshes.add(Rectangle::new(1.0, 1.0)))
-        .clone();
-    let per_frame = if combo.count >= 50 {
-        3
-    } else if combo.count >= 25 {
+    let TrailState {
+        artwork,
+        fractional,
+    } = &mut *trail;
+    let (mesh, palette) = artwork.get_or_insert_with(|| {
+        (
+            meshes.add(Rectangle::new(1., 1.)),
+            [10, 25, 50].map(|count| {
+                let color = heat_color(count);
+                materials.add(StandardMaterial {
+                    base_color: color,
+                    emissive: color.to_linear() * 2.5,
+                    unlit: true,
+                    alpha_mode: AlphaMode::Add,
+                    ..default()
+                })
+            }),
+        )
+    });
+    let grade = if combo.count >= 50 {
         2
-    } else {
+    } else if combo.count >= 25 {
         1
+    } else {
+        0
     };
+    *fractional += dt.min(0.1) * 60. * (grade + 1) as f32;
+    let per_frame = (*fractional).floor() as usize;
+    *fractional -= per_frame as f32;
     // Sparks start just outside the head on the side it is leaving, and sit
     // behind it, so the trail never covers the face.
     let back = (-velocity.0.xy()).normalize_or(Vec2::NEG_Y);
     let side = back.perp();
     let half = hero.scale.y.abs() * 32.0;
     for _ in 0..per_frame {
-        let color = heat_color(combo.count);
+        let size = rng.random_range(6.0..12.0);
         let offset = back * (half + rng.random_range(4.0..16.0))
             + side * rng.random_range(-half * 0.6..half * 0.6);
         commands.spawn((
@@ -492,17 +509,12 @@ fn combo_trail(
                     0.0,
                 ),
                 life: 0.4,
+                size,
             },
             Mesh3d(mesh.clone()),
-            MeshMaterial3d(materials.add(StandardMaterial {
-                base_color: color,
-                emissive: color.to_linear() * 2.5,
-                unlit: true,
-                alpha_mode: AlphaMode::Add,
-                ..default()
-            })),
+            MeshMaterial3d(palette[grade].clone()),
             Transform::from_translation(hero.translation + offset.extend(-4.0))
-                .with_scale(Vec3::splat(rng.random_range(6.0..12.0))),
+                .with_scale(Vec3::splat(size)),
             bevy::light::NotShadowCaster,
         ));
     }

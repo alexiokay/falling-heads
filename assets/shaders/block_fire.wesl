@@ -1,3 +1,4 @@
+import super::ascii_effect::ink;
 import bevy_pbr::render::forward_io::VertexOutput;
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> effect:vec4<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var<uniform> exposed:vec4<f32>;
@@ -43,5 +44,5 @@ fn noise(p:vec2<f32>)->f32 {
     let alpha=outer*boundary*coverage*dissolve*effect.y*0.86;
     let hot=smoothstep(0.38,0.86,turbulence);
     let color=mix(vec3<f32>(1.3,0.075,0.008),vec3<f32>(3.0,1.65,0.35),hot);
-    return vec4<f32>(color,alpha);
+    return ink(vec4<f32>(color,alpha), in.uv, vec2<f32>(11.0, 12.0), effect.x, 1u);
 }

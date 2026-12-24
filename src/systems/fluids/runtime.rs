@@ -1,4 +1,16 @@
 use super::*;
+
+/// A cell holds eight units of fluid. Small plants share that cell with water.
+pub(super) fn blocks_flow(
+    kind: BlockType,
+    tile: Option<&crate::systems::biome_content::Tile>,
+) -> bool {
+    !matches!(
+        kind,
+        BlockType::Mushroom | BlockType::Vines | BlockType::DeadBush | BlockType::Cobweb
+    ) && tile.is_none_or(|tile| !tile.decorative())
+}
+
 pub(super) fn bucket_powers(
     mut powers: MessageReader<crate::events::power_events::PowerActivated>,
     hero: Query<&Transform, With<crate::components::hero::Hero>>,
@@ -31,7 +43,7 @@ pub(super) fn bucket_powers(
         );
         let occupied: HashSet<_> = blocks
             .iter()
-            .filter(|(_, k, tile)| **k != BlockType::Cobweb && tile.is_none_or(|t| !t.decorative()))
+            .filter(|(_, k, tile)| blocks_flow(**k, *tile))
             .map(|(t, _, _)| {
                 (
                     (t.translation.x / 64.).round() as i32,
@@ -109,7 +121,7 @@ pub(super) fn ingest(
     }
     let blocked: HashSet<_> = blocks
         .iter()
-        .filter(|(_, k, tile)| **k != BlockType::Cobweb && tile.is_none_or(|t| !t.decorative()))
+        .filter(|(_, k, tile)| blocks_flow(**k, *tile))
         .map(|(t, _, _)| {
             (
                 (t.translation.x / 64.).round() as i32,
@@ -184,9 +196,7 @@ pub(super) fn simulate(
     };
     let blocked: HashSet<_> = blocks
         .iter()
-        .filter(|(_, _, kind, tile)| {
-            **kind != BlockType::Cobweb && tile.is_none_or(|t| !t.decorative())
-        })
+        .filter(|(_, _, kind, tile)| blocks_flow(**kind, *tile))
         .map(|(_, t, _, _)| {
             (
                 (t.translation.x / 64.0).round() as i32,
